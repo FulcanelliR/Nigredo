@@ -1,0 +1,16 @@
+# Normalize line endings in the repo to LF. This tool runs on Kali/Debian,
+# where CRLF would break the shell scripts and shebang lines.
+* text=auto eol=lf
+
+# Scripts and code: always LF, even when cloned on Windows.
+*.sh   text eol=lf
+*.py   text eol=lf
+
+# Binary assets: never touch line endings.
+*.xlsx binary
+*.png  binary
+*.jpg  binary
+*.gif  binary
+*.ico  binary
+*.zip  binary
+*.pdf  binary

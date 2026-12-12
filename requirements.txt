@@ -1,0 +1,22 @@
+# Nigredo — third-party Python dependencies (pip install -r requirements.txt)
+# Install NAMES are used here; several differ from the import name (noted).
+
+aiofiles
+aiohttp
+beautifulsoup4      # imports as bs4
+defusedxml
+dnspython           # imports as dns
+python-docx         # imports as docx
+jsbeautifier
+python-magic        # imports as magic; needs libmagic on the system
+olefile
+openpyxl
+patchright          # Playwright-based browser automation (FunnelWeb)
+python-pptx         # imports as pptx
+psutil
+pypdf
+PyVirtualDisplay    # imports as pyvirtualdisplay; needs Xvfb for headed stealth
+requests
+google-search-results  # imports as serpapi
+python-whois        # imports as whois
+wordsegment

@@ -1,0 +1,61 @@
+NIGREDO — WHERE EVERYTHING COMES FROM
+=====================================
+
+This tool is deliberately transparent about what it pulls in. Nothing here is
+obscure or hidden — it's standard, widely-used, auditable Python packages plus
+Python's own built-in library.
+
+--------------------------------------------------------------------
+1. PYTHON STANDARD LIBRARY (ships WITH Python — nothing to install)
+--------------------------------------------------------------------
+46 modules, all part of Python itself:
+
+  __future__, argparse, ast, asyncio, base64, builtins, collections,
+  concurrent, contextlib, csv, dataclasses, datetime, glob, hashlib, html,
+  http, importlib, io, ipaddress, json, logging, math, os, pathlib, pwd, re,
+  resource, select, shlex, shutil, signal, socket, ssl, subprocess, sys,
+  tempfile, termios, threading, time, traceback, tty, types, unicodedata,
+  unittest, urllib, zipfile
+
+The bulk of the tool runs on these — no third-party code involved.
+
+--------------------------------------------------------------------
+2. THIRD-PARTY PACKAGES (installed via: pip install -r requirements.txt)
+--------------------------------------------------------------------
+All from PyPI, all mainstream. Import name -> install name where they differ:
+
+  aiofiles ............ async file I/O
+  aiohttp ............. async HTTP
+  bs4 ................. beautifulsoup4   (HTML parsing)
+  defusedxml .......... XML parsing hardened against XXE attacks
+  dns ................. dnspython        (DNS lookups)
+  docx ................ python-docx      (Word report export)
+  jsbeautifier ........ pretty-print minified JS
+  magic ............... python-magic     (file-type detection; needs libmagic)
+  olefile ............. parse OLE / legacy Office files
+  openpyxl ............ the .xlsx workbook engine
+  patchright .......... Playwright-based browser automation (FunnelWeb crawler)
+  pptx ................ python-pptx      (PowerPoint export)
+  psutil .............. process / resource monitoring
+  pypdf ............... PDF parsing
+  pyvirtualdisplay .... PyVirtualDisplay (headless display; needs Xvfb)
+  requests ............ HTTP
+  serpapi ............. google-search-results (search API client)
+  whois ............... python-whois     (WHOIS lookups)
+  wordsegment ......... split concatenated words (subdomain/wordlist work)
+
+--------------------------------------------------------------------
+3. LOCAL MODULES (part of Nigredo — NOT installed, they ship in the package)
+--------------------------------------------------------------------
+These import like packages but are Nigredo's own source files:
+
+  at_a_glance, js_harvest, php_harvest, secret_scan, jsluice_scan,
+  retirejs_scan, semgrep_scan, login_detect
+
+--------------------------------------------------------------------
+NOTE ON EXTERNAL TOOLS
+--------------------------------------------------------------------
+Nigredo also shells out to external security tools (nmap, subfinder, httpx,
+ffuf, nuclei, feroxbuster, retire.js, jsluice, semgrep, etc.). Those are NOT
+Python packages — see setup.sh for how they're installed/checked. This file
+covers only the Python side.

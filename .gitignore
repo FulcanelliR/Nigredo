@@ -1,0 +1,58 @@
+# ─── Python ───────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ─── Virtualenvs ──────────────────────────────────────────
+nigredo-venv/
+.venv/
+venv/
+env/
+ENV/
+
+# ─── Secrets / keys / per-engagement config ───────────────
+# recon_config.json holds API keys and client scope; never commit it.
+.env
+.env.*
+recon_config.json
+config.local.json
+*.key
+*.pem
+
+# ─── Per-engagement operator input (client scope) ─────────
+targets.txt
+scope.txt
+domains.txt
+
+# ─── Engagement output / loot (NEVER commit client data) ──
+# A real run writes these; keep client findings, breach data and
+# scans out of the repo entirely.
+results/
+output/
+DeHashed_Engagements/
+*.nessus
+spray_emails.txt
+*_dehashed_report.xlsx
+*_raw_api_dump.json
+*_valid_usernames.txt
+*_locked_accounts.txt
+final_report.xlsx
+scan_summary.xlsx
+targeting.log
+# NOTE: the SAMPLE_*.xlsx showcase files use different names and ARE tracked.
+
+# ─── OS / editor cruft ────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/

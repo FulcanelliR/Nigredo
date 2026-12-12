@@ -1,0 +1,65 @@
+# nigredo — module manifest
+
+59 modules in the `nigredo/` package. One line each, from the
+module's own docstring. (Third-party tool names like nuclei/ffuf are the
+tools they wrap, not our code.)
+
+- **__main__** — Command-line interface + top-level dispatch — the outermost layer of the carriage.
+- **adjudicator** — ADJUDICATOR — rebuild the workbook from a folder + render a verdict on the run.
+- **api_budget** — api_budget.py — shared API credit safety + tracking for all paid-API tools.
+- **audit** — Audit completeness — every tool records what it did, so a run is fully
+- **buckets** — Cloud storage (bucket/blob) enumeration via GrayHatWarfare (phase 1).
+- **burp_export** — Burp Suite export: emit a project-scope JSON (importable via Burp UI) and a
+- **cache** — Cache (Stockpiler Exp) — online PoC-exploit lookup for the client's CVEs.
+- **classifier** — Service classifier.
+- **cloud_enum** — cloud_enum (initstring) runner — active multi-cloud bucket enumeration (phase 1).
+- **config** — Configuration layer for the recon pipeline.
+- **cvemap_tool** — cvemap_tool.py — CVE enrichment for discovered technologies (ProjectDiscovery cvemap).
+- **dkim** — DKIM selector brute-forcer.
+- **dnsrecon_tool** — dnsrecon runner + output cleaner.
+- **dnstwist_tool** — dnstwist runner + output cleaner.
+- **emailenum** — Phase 2 — Email enumeration (LinkedIn via SerpAPI).
+- **ffuf_tool** — ffuf content discovery (phase 0) — the "brains" pass before feroxbuster.
+- **fileenum** — File enumeration (phase 1 recon).
+- **fqdn_resolve** — FQDN<->IP confirmed-scope resolver — the "expanded scope" builder.
+- **funnelweb** — FunnelWeb crawler runner + output ingest (final, optional phase-1 step).
+- **github_enum** — GitHub enumeration + secret scanning (phase 1).
+- **hearthbeat** — HEARTHBEAT — the furnace's pulse.
+- **iis_recon** — iis_recon.py — IIS-focused recon enrichment (runs alongside the sns tilde check).
+- **interrupt** — interrupt.py — shared Ctrl+C pause menu for the whole run (both engines).
+- **interview** — Startup interview for unattended runs — the human prep checkpoint.
+- **kiterunner_tool** — Kiterunner — API route discovery/mapping ONLY (safe mode).
+- **metrics** — Run metrics: a host-by-tool status matrix + timing, written to a Metrics tab.
+- **nessus_import** — Parse a Nessus .nessus (XML) export for the nigredo discovery layer.
+- **nmap_parser** — Parse nmap -oX XML output into structured objects, using only the standard
+- **nomore403_tool** — nomore403 runner + output parser — 403 bypass testing (phase-1 follow-up).
+- **partyon** — PartyOn breach/credential lookup (phase 2) — replaces the old dehashed tool.
+- **pathfix** — Fix PATH so external tools resolve when nigredo is run under sudo.
+- **pipeline** — Pipeline — the active-scan engine (Phase 0). One of the two carriage engines.
+- **preflight** — Preflight checks for phase 1 (passive recon) and phase 2 (email) tools.
+- **probe** — Web probe.
+- **recon_config** — Configuration for Phase 1 (passive recon) and Phase 2 (email/breach) runs.
+- **recon_orchestrator** — Phase 1 (passive recon) + Phase 2 (email/breach) orchestrator.
+- **reconcile** — Nessus<->nmap reconciliation, honeypot detection, and the evidence-driven
+- **report** — Final report collation.
+- **resources** — Resource telemetry + subprocess-tree cleanup.
+- **run_menu** — Interactive run menu for nigredo.
+- **runmode** — Global run-mode state: unattended (default) vs manual.
+- **runner** — Phase runner: builds and executes nmap commands for each scan phase.
+- **scan_summary** — Phase-0 scan summary sheet.
+- **scope** — Scope guard.
+- **sensitive_patterns** — Reusable sensitive-file pattern library.
+- **shodan_tool** — Shodan passive IP enrichment — InternetDB (free) + optional host lookup.
+- **snov** — Snov.io domain email enumeration (phase 2 email).
+- **snyk_enrich** — snyk_enrich.py — add Snyk reference URLs to retire.js findings via SerpAPI.
+- **standalone** — Standalone phase-0 single-tool execution.
+- **subdomains** — Subdomain enumeration (passive + verify).
+- **submutate** — submutate.py — target-specific subdomain mutation (a scoped-safe steal of
+- **takeover** — Subdomain takeover detection — dedicated nuclei takeover pass.
+- **target_seeds** — target_seeds.py — per-tool target transforms + seed provenance.
+- **tools** — Tool routing: emit per-tool target files, then optionally run each tool behind
+- **toolsetup** — toolsetup.py — install-command map + the --install-missing installer.
+- **validation_map** — Map Nessus findings to the Nigredo tool that independently validates them.
+- **web_discovery** — Web discovery expansion: httpx, katana, gau + a deduplicated URL pool.
+- **wordlist_select** — Wordlist size selection — a small/medium/large chooser presented at preflight
+- **workbook** — Workbook structure builder — the final deliverable, organized front-to-back
