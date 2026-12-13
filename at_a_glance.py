@@ -318,7 +318,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
                     continue
                 cat = (row[0] or "").strip() or "Uncategorized"
                 _rows_by_cat.setdefault(cat, []).append(row)
-    _order = ["Secret", "API Key", "Retire.js Finding", "JS Endpoint",
+    _order = ["Secret", "API Key", "Cloud Storage", "Retire.js Finding", "JS Endpoint",
               "Login Portal", "PHP Source", "PHP Endpoint", "JavaScript",
               "Document", "CDN Document", "External Document", "Metadata", "Email", "Skipped Link"]
     _cats = [c for c in _order if c in _rows_by_cat] + \

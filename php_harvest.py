@@ -240,6 +240,15 @@ class PHPHarvester:
         is_source = any(m in body for m in PHP_SOURCE_MARKERS)
         pf.is_source = is_source
 
+        # A .php page that renders to HTML has no value for the PHP tools we
+        # have (semgrep only scans confirmed source) and is already captured by
+        # the crawl. Still fetch non-source responses — to catch a misconfigured
+        # server leaking source, and to anchor the backup-variant hunt — but do
+        # NOT save the rendered HTML to php/ or emit a report row for it.
+        if not is_source:
+            pf.bytes_len = len(body)
+            return
+
         digest = hashlib.sha256(body).hexdigest()
         async with self._lock:
             if digest in self._hashes:

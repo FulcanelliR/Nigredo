@@ -57,6 +57,12 @@ try:
     _HAS_PHP_HARVEST = True
 except ImportError:
     _HAS_PHP_HARVEST = False
+# PHASE A: backend cloud-storage connection finder (guarded).
+try:
+    from cloud_harvest import CloudHarvester, discover_cloud_refs
+    _HAS_CLOUD_HARVEST = True
+except ImportError:
+    _HAS_CLOUD_HARVEST = False
 # PHASE A: login-portal detection (content-analysis, zero extra requests)
 try:
     from login_detect import detect_login, LoginRegistry
@@ -412,6 +418,7 @@ class WebCrawler:
         self.deferred_unknown_docs = {}   # url -> source_page_url (off-domain, not allowlisted)
         self.js_harvester = None          # PHASE A: set in setup_directories()
         self.php_harvester = None         # PHASE A: PHP source hunt (set in setup)
+        self.cloud_harvester = None       # PHASE A: cloud-storage connections (set in setup)
         self.login_registry = LoginRegistry() if _HAS_LOGIN_DETECT else None  # login portals
         self.jsluice_secret_flag = False  # PHASE B: jsluice found secrets? (Y/N)
         self.semgrep_finding_count = 0    # PHASE B: semgrep PHP findings
@@ -540,6 +547,20 @@ class WebCrawler:
         else:
             self.php_harvester = None
             logger.info("[phase-a] php_harvest module not found — PHP harvest disabled")
+        # PHASE A: cloud-storage connection finder. Detects S3/GCS/Azure/R2/Spaces/
+        # B2/Wasabi/Firebase references in page + JS content, then probes
+        # target-linked buckets for public access. (guarded)
+        if _HAS_CLOUD_HARVEST:
+            self.cloud_harvester = CloudHarvester(
+                self.output_dir,
+                target_domain=self.base_domain,
+                rate_delay=self.base_rate,
+                proxy=self.proxy,
+                probe=getattr(self, 'cloud_probe', True),
+            )
+        else:
+            self.cloud_harvester = None
+            logger.info("[phase-a] cloud_harvest module not found — cloud scan disabled")
         # Fresh per-run file (append mode: a same-minute re-run adds to it rather
         # than truncating, so errors are always preserved across crashes/restarts).
         with open(self.errors_log_path, 'a', encoding='utf-8') as f:
@@ -898,6 +919,9 @@ class WebCrawler:
             # PHASE A: note every .php endpoint referenced on this page
             if self.php_harvester is not None:
                 self.php_harvester.note_urls(discover_php_urls(content, url), url)
+            # PHASE A: note backend cloud-storage connections referenced on this page
+            if self.cloud_harvester is not None:
+                self.cloud_harvester.note_refs(discover_cloud_refs(content, url), url)
             # PHASE A: login-portal detection (content-analysis, no extra requests)
             if self.login_registry is not None:
                 try:
@@ -1368,6 +1392,29 @@ class WebCrawler:
                     except Exception as _e:
                         logger.error(f"[finalize] PHP harvest step failed: {_e}")
 
+                # 4c) PHASE A: find backend cloud-storage connections in the page
+                #     content + harvested JS, then probe target-linked buckets for
+                #     public access (so the client can be told to lock them down).
+                if self.cloud_harvester is not None:
+                    try:   # FW-6: contain so a harvest error can't skip the merge
+                        if self.js_harvester is not None:
+                            jdir = getattr(self.js_harvester, "js_dir", None)
+                            for jp in (Path(jdir).rglob("*.js") if jdir else []):
+                                try:
+                                    self.cloud_harvester.ingest_text(
+                                        jp.read_text(encoding="utf-8", errors="ignore"), str(jp))
+                                except Exception:
+                                    pass
+                        await self.cloud_harvester.probe_all()
+                        for row in self.cloud_harvester.report_rows():
+                            w.writerow(row)
+                        self.cloud_harvester.write_manifest()
+                        pub = self.cloud_harvester.public_count()
+                        logger.info(f"[phase-a] cloud: {len(self.cloud_harvester.refs)} "
+                                    f"reference(s), {pub} PUBLIC")
+                    except Exception as _e:
+                        logger.error(f"[finalize] cloud harvest step failed: {_e}")
+
                 # 5) PHASE B: analyze the harvested JS (secrets + jsluice).
                 #    Runs as a post-crawl pass over the saved js/ files.
                 if self.js_harvester is not None:
@@ -1402,7 +1449,7 @@ class WebCrawler:
 
             # Sort order
             category_order = {
-                "Email": 0, "API Key": 1, "Secret": 2, "JS Endpoint": 3,
+                "Email": 0, "API Key": 1, "Secret": 2, "Cloud Storage": 2.5, "JS Endpoint": 3,
                 "JavaScript": 4, "Document": 5, "CDN Document": 6,
                 "Skipped Link": 7, "Metadata": 8,
                 "Login Portal": 9, "Retire.js Finding": 10,
@@ -1498,6 +1545,12 @@ def parse_arguments():
                              "(.bak/.phps/~ etc.). The hunt is ON by default because "
                              "it's what feeds real PHP source to semgrep; disable for "
                              "a quieter crawl (semgrep will then have little to scan).")
+    parser.add_argument("--no-cloud-probe", action="store_true",
+                        help="Detect cloud-storage connections (S3/GCS/Azure/R2/"
+                             "Spaces/B2/Wasabi/Firebase) but do NOT actively probe "
+                             "target-linked buckets for public access. Default probes "
+                             "with one safe, unauthenticated list request per "
+                             "target-linked bucket.")
     parser.add_argument("--stealth", action="store_true",
                         help="MAX-STEALTH mode — the Patchright authors' recommended "
                              "'completely undetected' config: REAL Chrome "
@@ -1530,6 +1583,10 @@ if __name__ == "__main__":
         if args.php_no_hunt:
             logger.info("PHP source-disclosure variant hunt DISABLED "
                         "(semgrep will have limited input)")
+        crawler.cloud_probe = not args.no_cloud_probe
+        if args.no_cloud_probe:
+            logger.info("Cloud-bucket public-access probing DISABLED "
+                        "(references still detected and reported)")
         if args.proxy:
             logger.info(f"Routing all requests through proxy: {args.proxy}")
         asyncio.run(crawler.scrape_website(start_url))
