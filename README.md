@@ -411,24 +411,31 @@ flowchart TD
     subgraph SCAN["SCAN ENGINE, Pipeline (phase 0)"]
       W["WebGet (httpx)<br/>-> urls.txt + 403.txt"]
       NM["nmap SYN + deep<br/>-> classify -> probe"]
+      NESS["Nessus import + union-merge<br/>+ honeypot/Nessus reconcile (if .nessus)"]
+      SH["shodan passive enrich"]
       POOL{{"urls.txt = the single web pool"}}
-      FZ["httpx / katana / gau<br/>nuclei / ffuf / feroxbuster / nomore403"]
-      TL["testssl / sns / ssh-audit"]
+      FZ["httpx / katana / gau<br/>nuclei (takeover, then full) / ffuf / feroxbuster / nomore403"]
+      TL["testssl / sns + IIS recon / ssh-audit"]
       W --> POOL
       NM --> POOL
+      NM --> NESS
+      NM --> SH
       POOL --> FZ
       NM --> TL
     end
 
     subgraph RECON["RECON ENGINE, ReconOrchestrator (phase 1/2)"]
-      P1["subdomains / dnsrecon / dnstwist / dkim / fileenum<br/>buckets / cloud_enum / trufflehog / gitleaks / FunnelWeb"]
+      P1["subdomains / submutate / takeover / fqdn_resolve<br/>dnsrecon / dnstwist / dkim / fileenum<br/>buckets / cloud_enum / trufflehog / gitleaks / FunnelWeb"]
       P2["LinkThief (emails) / PartyOn (DeHashed) / SnovFall (Snov.io)"]
-      FIN["cvemap -> PoC lookup"]
-      P1 --> P2 --> FIN
+      P1 --> P2
     end
 
+    FIN["FINAL enrichment: on-demand shodan -> cvemap -> PoC lookup<br/>over ALL discovered tech: httpx + shodan (scan) + FunnelWeb (recon)"]
+    SCAN --> FIN
+    RECON --> FIN
     SCAN --> RPT["report.build_report"]
     RECON --> RPT
+    FIN --> RPT
     RPT --> XLSX["final_report.xlsx<br/>(+ scan_summary.xlsx)"]
 ```
 
