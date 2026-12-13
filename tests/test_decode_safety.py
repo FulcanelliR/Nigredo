@@ -21,10 +21,8 @@ from pathlib import Path
 import prima_materia.pipeline as P
 import prima_materia.__main__ as M
 
-
 def _tmp() -> Path:
     return Path(tempfile.mkdtemp())
-
 
 def test_load_lines_is_decode_safe():
     """A gau-like file with a 0x92 byte ~84KB in must read without crashing."""
@@ -36,7 +34,6 @@ def test_load_lines_is_decode_safe():
     )
     lines = P._load_lines(big)
     assert len(lines) == 3501, f"expected 3501 lines, got {len(lines)}"
-
 
 def test_has_real_targets_semantics():
     """Non-blank-line detection: real content True; blank-only/missing False;
@@ -54,7 +51,6 @@ def test_has_real_targets_semantics():
     assert P._has_real_targets(d / "nope.txt") is False
     assert P._has_real_targets(smart) is True
 
-
 def test_phase0_surfaces_decode_crash_not_masks_it():
     """A UnicodeDecodeError raised inside the scan phase must be reported as a
     visible ERROR (with the 0x92 message), NOT swallowed as 'Phase 0 not run'."""
@@ -66,7 +62,7 @@ def test_phase0_surfaces_decode_crash_not_masks_it():
     orig = M.Config.load
 
     def _boom(*a, **k):
-        b"\x92".decode("utf-8")  # raises UnicodeDecodeError
+        b"\x92".decode("utf-8")
 
     M.Config.load = staticmethod(_boom)
     buf = io.StringIO()
@@ -84,7 +80,6 @@ def test_phase0_surfaces_decode_crash_not_masks_it():
         "decode crash was not surfaced as an ERROR"
     assert not ("Phase 0 not run" in err and "ERROR" not in err), \
         "decode crash was masked as a benign notice"
-
 
 if __name__ == "__main__":
     test_load_lines_is_decode_safe()

@@ -1,22 +1,22 @@
-"""snyk_enrich.py — add Snyk reference URLs to retire.js findings via SerpAPI.
+"""snyk_enrich.py, add Snyk reference URLs to retire.js findings via SerpAPI.
 
 retire.js (run inside FunnelWeb) reports vulnerable JS components with
 component/version/severity/CVE/GHSA. This nigredo-side step enriches each UNIQUE
-component+version with a direct Snyk vulnerability-report URL — the page that
-lays out all of that component's known vulnerabilities — for one-click
+component+version with a direct Snyk vulnerability-report URL, the page that
+lays out all of that component's known vulnerabilities, for one-click
 cross-reference in the final report.
 
 Two ways to get the URL, in order:
   1. SerpAPI search `snyk <component> <version>` -> first result matching the
      Snyk package-page format (security.snyk.io/package/...). SerpAPI is the
      paid Google-results API nigredo already uses (fileenum/emailenum), so this
-     is robust — no scraping, no blocking.
+     is robust, no scraping, no blocking.
   2. Fallback: construct https://security.snyk.io/package/npm/<component>/<version>
      (retire.js components are npm packages). Used when SerpAPI returns nothing
      matching or no key is set.
 
 NOTE: this uses Snyk purely as a public reference *website* (a link in the
-report). It does NOT use Snyk's scanner/CLI/API — no Snyk software involved.
+report). It does NOT use Snyk's scanner/CLI/API, no Snyk software involved.
 
 Deduped by component+version so the same library found in many files = one
 SerpAPI query. Results cached in the outdir to avoid re-spending quota on re-runs.
@@ -29,7 +29,6 @@ from pathlib import Path
 
 _SNYK_PKG_RE = re.compile(r"https://security\.snyk\.io/package/[^\s\"'<>]+", re.IGNORECASE)
 
-
 def _constructed_url(component: str, version: str) -> str:
     """Fallback: build the npm Snyk package URL directly."""
     comp = (component or "").strip()
@@ -39,7 +38,6 @@ def _constructed_url(component: str, version: str) -> str:
     from urllib.parse import quote
     base = f"https://security.snyk.io/package/npm/{quote(comp, safe='')}"
     return f"{base}/{quote(ver, safe='')}" if ver else base
-
 
 def _serpapi_snyk_url(component: str, version: str, api_key: str) -> str:
     """SerpAPI search for the Snyk page; return the first Snyk package URL found."""
@@ -53,16 +51,13 @@ def _serpapi_snyk_url(component: str, version: str, api_key: str) -> str:
         data = results.as_dict() if hasattr(results, "as_dict") else dict(results)
     except Exception:  # noqa: BLE001
         return ""
-    # scan organic results for the first Snyk package URL
     for item in data.get("organic_results", []) or []:
         link = item.get("link", "") or ""
         if _SNYK_PKG_RE.match(link):
             return link
-    # some results carry the URL in a displayed_link / nested field
     blob = json.dumps(data)
     m = _SNYK_PKG_RE.search(blob)
     return m.group(0) if m else ""
-
 
 def enrich(outdir: Path, api_key: str = "") -> list[list]:
     """Read FunnelWeb's retire.js findings, add a Snyk URL per unique component+
@@ -72,7 +67,6 @@ def enrich(outdir: Path, api_key: str = "") -> list[list]:
     SerpAPI first (if key), constructed URL as fallback. Cached to
     .snyk_url_cache.json in outdir."""
     outdir = Path(outdir)
-    # find retire.js findings json (FunnelWeb writes it under <domain>/js/)
     finding_files = list(outdir.glob("*/js/retirejs_findings.json"))
     if not finding_files:
         return []
@@ -85,7 +79,6 @@ def enrich(outdir: Path, api_key: str = "") -> list[list]:
         except ValueError:
             cache = {}
 
-    # collect unique findings across all domains
     seen = {}
     for ff in finding_files:
         try:
@@ -115,7 +108,6 @@ def enrich(outdir: Path, api_key: str = "") -> list[list]:
     for key, f in sorted(seen.items(),
                          key=lambda kv: sev_rank.get(kv[1]["severity"], 4)):
         cv_key = f"{f['component']}\t{f['version']}"
-        # resolve Snyk URL (cache -> SerpAPI -> constructed)
         if cv_key in cache:
             snyk_url = cache[cv_key]
         else:

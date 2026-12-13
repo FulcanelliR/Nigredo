@@ -8,7 +8,7 @@ are actually registered, then parse the JSON into a compact per-domain view:
 the lookalike domain, what it resolves to (A / NS / MX), which fuzzer generated
 it, and optional WHOIS registrar/creation date.
 
-These are intel/report artifacts only — lookalike domains are third-party owned
+These are intel/report artifacts only, lookalike domains are third-party owned
 and are NEVER fed to the active scanning phases.
 
 dnstwist JSON fields (current versions): "domain" (the permutation; older builds
@@ -24,21 +24,18 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-
 @dataclass
 class TwistHit:
-    fuzzer: str = ""          # 1) type (permutation algorithm; "*original" for apex)
-    domain: str = ""          # 2) the lookalike domain
-    registrar: str = ""       # 3) WHOIS registrar
-    dns_ns: list[str] = field(default_factory=list)  # 4) NS records (lowercased, sorted)
+    fuzzer: str = ""
+    domain: str = ""
+    registrar: str = ""
+    dns_ns: list[str] = field(default_factory=list)
     is_original: bool = False
-    # backfill status flags (report/workbook only — not in raw JSON)
-    ns_backfilled: bool = False       # NS filled in by a re-query
-    ns_dead: bool = False             # NS re-query tried all methods, no answer
+    ns_backfilled: bool = False
+    ns_dead: bool = False
     registrar_backfilled: bool = False
-    registrar_dead: bool = False      # WHOIS re-query yielded nothing
-    registrar_uncapped: bool = False  # skipped WHOIS backfill (hit safety cap)
-
+    registrar_dead: bool = False
+    registrar_uncapped: bool = False
 
 def _get(rec: dict, *keys) -> object:
     """Return the first present key's value (handles dns_a vs dns-a naming)."""
@@ -47,14 +44,12 @@ def _get(rec: dict, *keys) -> object:
             return rec[k]
     return None
 
-
 def _as_list(val) -> list[str]:
     if val is None:
         return []
     if isinstance(val, list):
         return [str(v) for v in val]
     return [str(val)]
-
 
 def run_dnstwist(domain: str, outdir: Path, command_log: Path,
                  whois: bool = True, threads: int = 20,
@@ -71,7 +66,7 @@ def run_dnstwist(domain: str, outdir: Path, command_log: Path,
     `threads`. This trades speed for the registrar field you need.
 
     whois_timeout caps the whole dnstwist run (default 15 min) so a stalled WHOIS
-    phase can't hang the engagement — partial output is kept.
+    phase can't hang the engagement, partial output is kept.
     """
     safe = domain.replace("/", "_")
     json_out = outdir / f"dnstwist_{safe}.json"
@@ -89,18 +84,12 @@ def run_dnstwist(domain: str, outdir: Path, command_log: Path,
     if dry_run:
         print("[dry-run]", " ".join(cmd))
         return json_out
-    # Timeout backstop: --whois at 1 thread does registrar lookups SERIALLY against
-    # rate-limiting WHOIS servers, which can stall for a very long time on a domain
-    # with many registered permutations. Without a cap it looks hung forever. The
-    # cap lets a genuinely-slow WHOIS phase run a long while but not indefinitely;
-    # on timeout we keep whatever dnstwist already wrote to --output.
     try:
         subprocess.run(cmd, check=False, timeout=whois_timeout)
     except subprocess.TimeoutExpired:
-        print(f"[dnstwist] WHOIS phase exceeded {whois_timeout}s — moving on "
+        print(f"[dnstwist] WHOIS phase exceeded {whois_timeout}s, moving on "
               f"(partial results kept). Lower --whois load or disable whois to speed up.")
     return json_out if json_out.exists() else None
-
 
 def _ns_sort_key(name: str):
     """Natural sort key: split into text and numeric chunks so ns1 < ns2 < ns10
@@ -109,43 +98,38 @@ def _ns_sort_key(name: str):
     return [int(c) if c.isdigit() else c
             for c in re.split(r"(\d+)", name)]
 
-
 def _sort_ns(ns_list: list[str]) -> list[str]:
     """Lowercase and natural-sort NS records, dropping dnstwist error markers
     and any stray IPs. dnstwist emits '!ServFail', '!NXDOMAIN', etc. when a
-    lookup fails — these are NOT nameservers and must not appear in the output
+    lookup fails, these are NOT nameservers and must not appear in the output
     (they were the 'nonsense data' polluting the NS column). We also drop empty
     strings and anything that looks like an IP (NS records are hostnames)."""
     import re
-    ip_re = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")           # IPv4
+    ip_re = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
     cleaned = []
     for n in ns_list:
         if not n or not n.strip():
             continue
         v = n.strip().lower().rstrip(".")
-        if v.startswith("!"):        # dnstwist error marker (!servfail, !nxdomain…)
+        if v.startswith("!"):
             continue
         if ip_re.match(v) or ":" in v and not v.replace(":", "").isalpha():
-            # skip IPv4 and IPv6-looking values (NS records are hostnames)
             if ip_re.match(v) or re.match(r"^[0-9a-f:]+$", v):
                 continue
         cleaned.append(v)
     return sorted(set(cleaned), key=_ns_sort_key)
-
 
 def _clean_registrar(value: str) -> str:
     """Return a clean registrar string, or '' if it's an error marker / junk.
     Guards against dnstwist error tokens or stray non-registrar data landing in
     this field."""
     v = (value or "").strip()
-    if not v or v.startswith("!"):     # !ServFail etc.
+    if not v or v.startswith("!"):
         return ""
     import re
-    # a bare IP is never a registrar (guards the 'IPs in registrar' symptom)
     if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", v) or re.match(r"^[0-9a-f:]+$", v.lower()):
         return ""
     return v
-
 
 def parse_hits(domain: str, json_path: Path) -> list[TwistHit]:
     try:
@@ -172,13 +156,10 @@ def parse_hits(domain: str, json_path: Path) -> list[TwistHit]:
             is_original=is_original,
         ))
 
-    # Order: original row(s) first, then the rest sorted alphabetically by type
-    # (fuzzer), with domain as a tiebreaker for stable output.
     originals = [h for h in hits if h.is_original]
     rest = sorted((h for h in hits if not h.is_original),
                   key=lambda h: (h.fuzzer.lower(), h.domain.lower()))
     return originals + rest
-
 
 def write_csv(domain: str, hits: list[TwistHit], csv_path: Path) -> None:
     """Write the four cleaned fields to CSV: type, domain, registrar, ns_records.
@@ -197,15 +178,12 @@ def write_csv(domain: str, hits: list[TwistHit], csv_path: Path) -> None:
                 "; ".join(h.dns_ns),
             ])
 
-
 def clean_report(domain: str, hits: list[TwistHit]) -> str:
     lines = [f"=== Registered look-alike domains for {domain} ==="]
     if not hits:
         lines.append("  (no registered permutations found)")
         return "\n".join(lines) + "\n"
 
-    # Build rows: type | domain | registrar | NS (joined). "*original" shown as
-    # "original" for readability; it is pinned at top by parse_hits ordering.
     rows = []
     for h in hits:
         rtype = "original" if h.is_original else h.fuzzer
@@ -217,10 +195,9 @@ def clean_report(domain: str, hits: list[TwistHit]) -> str:
         ])
 
     headers = ["TYPE", "DOMAIN", "REGISTRAR", "NS RECORDS"]
-    # column widths (cap NS column so a long NS list doesn't blow out alignment)
     widths = [len(headers[i]) for i in range(4)]
     for r in rows:
-        for i in range(3):  # type/domain/registrar get fully measured
+        for i in range(3):
             widths[i] = max(widths[i], len(r[i]))
     widths[3] = max(widths[3], len(headers[3]))
 
@@ -238,7 +215,6 @@ def clean_report(domain: str, hits: list[TwistHit]) -> str:
     lines.append("")
     return "\n".join(lines) + "\n"
 
-
 def _needs_backfill(values: list[str]) -> bool:
     """True if a field is empty or holds a dnstwist error marker (any '!' token).
     dnstwist prefixes ALL its lookup errors with '!' (!ServFail, !NXDOMAIN,
@@ -248,13 +224,11 @@ def _needs_backfill(values: list[str]) -> bool:
     real = [v for v in values if v and v.strip() and not v.strip().startswith("!")]
     return len(real) == 0
 
-
 def _backfill_ns(domain: str, timeout: int = 5) -> list[str]:
     """Directly re-query a domain's NS records, trying each method in turn until
     one answers: dnspython -> dig -> nslookup. Returns lowercased hostnames (the
     _sort_ns cleaning is applied by the caller). Empty list = genuinely no answer
     from any method (domain likely really dead)."""
-    # 1) dnspython
     try:
         import dns.resolver  # type: ignore
         r = dns.resolver.Resolver()
@@ -266,7 +240,6 @@ def _backfill_ns(domain: str, timeout: int = 5) -> list[str]:
             return out
     except Exception:  # noqa: BLE001  (ImportError, NXDOMAIN, timeout, etc.)
         pass
-    # 2) dig
     dig = shutil.which("dig")
     if dig:
         try:
@@ -274,13 +247,11 @@ def _backfill_ns(domain: str, timeout: int = 5) -> list[str]:
                                capture_output=True, text=True, errors="replace", timeout=timeout + 2)
             out = [l.strip().rstrip(".").lower() for l in p.stdout.splitlines()
                    if l.strip() and not l.strip().startswith(";")]
-            # dig +short NS returns hostnames; guard against stray non-NS lines
             out = [x for x in out if "." in x and not x[0].isdigit()]
             if out:
                 return out
         except (OSError, subprocess.SubprocessError):
             pass
-    # 3) nslookup
     ns = shutil.which("nslookup")
     if ns:
         try:
@@ -288,7 +259,6 @@ def _backfill_ns(domain: str, timeout: int = 5) -> list[str]:
                                capture_output=True, text=True, errors="replace", timeout=timeout + 2)
             out = []
             for line in p.stdout.splitlines():
-                # "example.com   nameserver = ns1.example.net."
                 if "nameserver" in line.lower() and "=" in line:
                     val = line.split("=", 1)[1].strip().rstrip(".").lower()
                     if val:
@@ -299,12 +269,11 @@ def _backfill_ns(domain: str, timeout: int = 5) -> list[str]:
             pass
     return []
 
-
 def _backfill_registrar(domain: str, timeout: int = 10) -> str:
     """Re-query WHOIS for a domain's registrar, python-whois first then the
     `whois` CLI. Returns '' if neither yields a registrar.
 
-    IMPORTANT: python-whois opens a raw socket with NO timeout of its own — if a
+    IMPORTANT: python-whois opens a raw socket with NO timeout of its own, if a
     WHOIS server accepts the connection but never replies, it hangs FOREVER. That
     was a real hang (dnstwist backfill wedging the whole run on a single lookup).
     So the python-whois call is run in a worker thread we can abandon after
@@ -314,10 +283,6 @@ def _backfill_registrar(domain: str, timeout: int = 10) -> str:
     python-whois, then whois-CLI grep. RDAP closes most of the ~10-30% of cases
     where WHOIS rate-limiting/thin-WHOIS returned a blank registrar.
     """
-    # 0) RDAP — structured JSON over HTTPS, far more reliable than WHOIS and not
-    #    as aggressively rate-limited. rdap.org redirects to the authoritative
-    #    registry RDAP server for the TLD. The registrar name is in the
-    #    'entities' array with role 'registrar'.
     try:
         import urllib.request as _u
         import json as _json
@@ -328,7 +293,6 @@ def _backfill_registrar(domain: str, timeout: int = 10) -> str:
         for ent in data.get("entities", []):
             roles = ent.get("roles", [])
             if "registrar" in roles:
-                # registrar name lives in the vcardArray -> 'fn' entry
                 vcard = ent.get("vcardArray", [])
                 if len(vcard) > 1:
                     for field in vcard[1]:
@@ -336,16 +300,13 @@ def _backfill_registrar(domain: str, timeout: int = 10) -> str:
                             reg = _clean_registrar(str(field[3] or ""))
                             if reg:
                                 return reg
-                # fallback: some registries put it in a handle/publicIds
                 pid = ent.get("publicIds", [])
                 for p in pid:
                     if p.get("type", "").lower().startswith("iana"):
-                        # publicId is the IANA number, not the name — skip
                         pass
     except Exception:  # noqa: BLE001
-        pass  # RDAP miss -> fall through to WHOIS tiers
+        pass
 
-    # 1) python-whois — guarded with a hard timeout via a worker thread
     def _py_whois():
         import whois as _whois  # type: ignore
         w = _whois.whois(domain)
@@ -356,10 +317,6 @@ def _backfill_registrar(domain: str, timeout: int = 10) -> str:
 
     try:
         import concurrent.futures as _cf
-        # NOTE: do NOT use `with ThreadPoolExecutor(...)` — its __exit__ blocks
-        # waiting for the worker to finish, which re-introduces the very hang we're
-        # preventing. Create it, grab the result with a timeout, and on timeout
-        # shut down WITHOUT waiting (the daemon worker is abandoned to die later).
         ex = _cf.ThreadPoolExecutor(max_workers=1)
         fut = ex.submit(_py_whois)
         try:
@@ -368,10 +325,9 @@ def _backfill_registrar(domain: str, timeout: int = 10) -> str:
             if reg:
                 return reg
         except _cf.TimeoutError:
-            ex.shutdown(wait=False)     # abandon the wedged lookup, don't block
+            ex.shutdown(wait=False)
     except Exception:  # noqa: BLE001
         pass
-    # 2) whois CLI
     cli = shutil.which("whois")
     if cli:
         try:
@@ -388,12 +344,11 @@ def _backfill_registrar(domain: str, timeout: int = 10) -> str:
             pass
     return ""
 
-
 def backfill_hits(hits: list[TwistHit], whois_delay: float = 2.0,
                   whois_cap: int = 100, ns_delay: float = 0.2,
                   verbose: bool = True) -> list[TwistHit]:
     """Fill in NS/registrar for hits where dnstwist's bulk run failed (!error or
-    empty). Modifies the hits in place (report/workbook only — raw JSON is never
+    empty). Modifies the hits in place (report/workbook only, raw JSON is never
     touched). WHOIS is throttled (whois_delay between lookups) and capped
     (whois_cap per run) to avoid tripping WHOIS server rate-limits/bans; NS uses
     a lighter delay. Marks still-failed lookups so 'we tried, it's dead' is
@@ -406,23 +361,21 @@ def backfill_hits(hits: list[TwistHit], whois_delay: float = 2.0,
               f"registrar gap(s) from failed lookups "
               f"(WHOIS capped at {whois_cap}, {whois_delay}s apart)")
 
-    # NS backfill (DNS — light throttle)
     for h in ns_todo:
         found = _backfill_ns(h.domain)
         if found:
             h.dns_ns = _sort_ns(found)
             h.ns_backfilled = True
         else:
-            h.dns_ns = []             # clear the !error token; show clean/empty
-            h.ns_dead = True          # tried all methods, genuinely no answer
+            h.dns_ns = []
+            h.ns_dead = True
         if ns_delay:
             time.sleep(ns_delay)
 
-    # Registrar backfill (WHOIS — strict throttle + cap to avoid bans)
     whois_done = 0
     for h in reg_todo:
         if whois_done >= whois_cap:
-            h.registrar_uncapped = True   # would've tried but hit the safety cap
+            h.registrar_uncapped = True
             continue
         reg = _backfill_registrar(h.domain)
         whois_done += 1
@@ -437,7 +390,6 @@ def backfill_hits(hits: list[TwistHit], whois_delay: float = 2.0,
         print(f"[dnstwist] WHOIS backfill used {whois_done}/{whois_cap} lookups")
     return hits
 
-
 def process_domain(domain: str, outdir: Path, command_log: Path,
                    whois: bool = False, backfill: bool = True,
                    whois_delay: float = 2.0, whois_cap: int = 100,
@@ -446,17 +398,9 @@ def process_domain(domain: str, outdir: Path, command_log: Path,
     if dry_run or json_out is None:
         return ""
     hits = parse_hits(domain, json_out)
-    # Backfill failed NS/registrar lookups (report + workbook only; raw JSON
-    # stays as dnstwist emitted it). The registrar backfill is RDAP-FIRST, which
-    # is fast and reliable (NOT the slow hang-prone WHOIS), so we run it even when
-    # dnstwist's own --whois is OFF — otherwise the Registrar column comes back
-    # totally blank (dnstwist without --whois emits no registrar, and capping the
-    # backfill at 0 meant nothing filled it). Keep the safety cap to avoid bans.
     if backfill:
         backfill_hits(hits, whois_delay=whois_delay, whois_cap=whois_cap)
     safe = domain.replace("/", "_")
-    # CSV is the primary cleaned artifact (opens in Excel for the workbook);
-    # the aligned text report is kept for quick terminal review.
     write_csv(domain, hits, outdir / f"dnstwist_{safe}.csv")
     report = clean_report(domain, hits)
     (outdir / f"dnstwist_{safe}.txt").write_text(report)

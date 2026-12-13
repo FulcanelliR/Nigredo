@@ -1,10 +1,10 @@
-"""cloud_harvest.py — find backend cloud-storage connections in crawled content.
+"""cloud_harvest.py, find backend cloud-storage connections in crawled content.
 
 FunnelWeb already pulls emails and API keys out of pages; this does the same for
 cloud OBJECT-STORAGE endpoints (S3, Google Cloud Storage, Azure Blob, Cloudflare
 R2, DigitalOcean Spaces, Backblaze B2, Wasabi, Firebase Storage). It records every
-reference found in page HTML and in the harvested JS, then — for buckets that look
-like they belong to the TARGET — does a safe, unauthenticated list check to label
+reference found in page HTML and in the harvested JS, then, for buckets that look
+like they belong to the TARGET, does a safe, unauthenticated list check to label
 each PUBLIC vs private, so the operator can tell the client "this is exposed, fix
 it."
 
@@ -34,36 +34,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
-
-# --- probe styles -----------------------------------------------------------
-# s3   : anon GET of the bucket root; a <ListBucketResult> body (HTTP 200) means
-#        the bucket is publicly listable. 403 = exists but locked. (AWS, GCS XML,
-#        DO Spaces, Backblaze B2, Wasabi are all S3-compatible here.)
-# azure: anon GET container?restype=container&comp=list; <EnumerationResults>
-#        (HTTP 200) means the container allows anonymous listing.
-# none : endpoint needs authentication to query (R2 S3 endpoint) — detect only.
 _S3, _AZURE, _NONE, _INFO = "s3", "azure", "none", "info"
 
-# Markers that a 200 body is actually a public bucket listing, not an error page.
 _LIST_MARKERS = (b"<ListBucketResult", b"<EnumerationResults")
-
 
 @dataclass
 class CloudRef:
-    provider: str                 # "AWS S3", "GCS", "Azure Blob", ...
-    bucket: str                   # bucket / container / account+container
-    host: str                     # the host the reference used
-    url: str                      # a usable https URL for the reference
-    probe_url: str = ""           # the bucket-root URL we would GET to test access
-    probe_style: str = _S3        # _S3 | _AZURE | _NONE
-    target_linked: bool = False   # bucket/host ties to the target domain
-    access: str = "not probed"    # set by probe_all()
+    provider: str
+    bucket: str
+    host: str
+    url: str
+    probe_url: str = ""
+    probe_style: str = _S3
+    target_linked: bool = False
+    access: str = "not probed"
     referring_pages: set = field(default_factory=set)
 
     def key(self) -> tuple:
-        # S3/GCS bucket names are globally unique and Azure keys are
-        # account/container, so (provider, bucket) collapses the same bucket
-        # seen via both path-style and virtual-hosted URLs (probe/report once).
         return (self.provider, self.bucket)
 
     def as_row(self) -> list[str]:
@@ -71,16 +58,10 @@ class CloudRef:
         note = f"{self.access}; {scope}"
         return ["Cloud Storage", f"{self.provider}: {self.bucket}", self.url, "", note]
 
-
-# Each matcher: (provider, compiled regex, builder(match)->CloudRef|None).
-# Regexes are matched case-insensitively against raw page/JS text.
 def _rx(pattern: str) -> "re.Pattern":
     return re.compile(pattern, re.IGNORECASE)
 
-
 def _s3_vhost(provider, host_suffix):
-    # <bucket>.s3[.-region][.dualstack...]. <suffix>
-    # Trailing lookahead so bucket.s3.amazonaws.com.evil.com does not match.
     rx = _rx(r"\b([a-z0-9][a-z0-9.\-]{1,61}[a-z0-9])\.(s3(?:[.\-][a-z0-9\-]+)*\." + host_suffix + r")(?![a-z0-9.\-])")
 
     def build(m):
@@ -90,10 +71,7 @@ def _s3_vhost(provider, host_suffix):
                         probe_url=f"https://{host}/?max-keys=1", probe_style=_S3)
     return (provider, rx, build)
 
-
 def _s3_path(provider, host_suffix):
-    # Lookbehind so the endpoint is the HOST start, not the suffix of a
-    # virtual-hosted host (else bucket.s3.amazonaws.com/object matches "object").
     rx = _rx(r"(?<![a-z0-9.\-])(s3(?:[.\-][a-z0-9\-]+)*\." + host_suffix + r")/([a-z0-9][a-z0-9.\-]{1,61}[a-z0-9])")
 
     def build(m):
@@ -102,19 +80,14 @@ def _s3_path(provider, host_suffix):
                         probe_url=f"https://{endpoint}/{bucket}?max-keys=1", probe_style=_S3)
     return (provider, rx, build)
 
-
 def _simple(provider, rx, build):
     return (provider, _rx(rx), build)
 
-
 def _gcs_path(m):
     host, bucket = m.group(1), m.group(2)
-    # storage.cloud.google.com needs auth even for public objects; probe the
-    # anonymous XML endpoint instead.
     return CloudRef("GCS", bucket, host, f"https://{host}/{bucket}",
                     probe_url=f"https://storage.googleapis.com/{bucket}?max-keys=1",
                     probe_style=_S3)
-
 
 def _gcs_vhost(m):
     bucket = m.group(1)
@@ -122,7 +95,6 @@ def _gcs_vhost(m):
     return CloudRef("GCS", bucket, host, f"https://{host}/",
                     probe_url=f"https://storage.googleapis.com/{bucket}?max-keys=1",
                     probe_style=_S3)
-
 
 def _azure(m):
     account, container = m.group(1), m.group(2)
@@ -132,26 +104,19 @@ def _azure(m):
                     probe_url=f"https://{host}/{container}?restype=container&comp=list",
                     probe_style=_AZURE)
 
-
 def _r2_s3(m):
     acct = m.group(1)
     host = f"{acct}.r2.cloudflarestorage.com"
     return CloudRef("Cloudflare R2", acct, host, f"https://{host}/",
-                    probe_url="", probe_style=_NONE)  # needs auth
-
+                    probe_url="", probe_style=_NONE)
 
 def _r2_dev(m):
     sub = m.group(1)
     host = f"{sub}.r2.dev"
-    # An r2.dev URL only exists when the bucket's Public Development URL is
-    # enabled, so its presence alone means public exposure. It serves objects
-    # but does not support bucket listing, so don't probe it (a GET of / would
-    # 404 and mislabel it). Report it as exposed.
     r = CloudRef("Cloudflare R2 (public dev)", sub, host, f"https://{host}/",
                  probe_url="", probe_style=_INFO)
     r.access = "PUBLIC dev URL (exposed; serves objects, no listing)"
     return r
-
 
 def _firebase(m):
     bucket = m.group(1)
@@ -160,8 +125,6 @@ def _firebase(m):
                     probe_url=f"https://storage.googleapis.com/{bucket}?max-keys=1",
                     probe_style=_S3)
 
-
-# DigitalOcean Spaces: <space>.<region>[.cdn].digitaloceanspaces.com
 def _do_vhost(m):
     space, region = m.group(1), m.group(2)
     host = m.group(0)
@@ -169,13 +132,11 @@ def _do_vhost(m):
                     probe_url=f"https://{space}.{region}.digitaloceanspaces.com/?max-keys=1",
                     probe_style=_S3)
 
-
 def _do_path(m):
     region, space = m.group(1), m.group(2)
     host = f"{region}.digitaloceanspaces.com"
     return CloudRef("DO Spaces", space, host, f"https://{host}/{space}/",
                     probe_url=f"https://{host}/{space}?max-keys=1", probe_style=_S3)
-
 
 MATCHERS = [
     _s3_vhost("AWS S3", r"amazonaws\.com"),
@@ -194,7 +155,6 @@ MATCHERS = [
     _simple("DO Spaces", r"\b([a-z0-9][a-z0-9\-]{1,62})\.([a-z0-9\-]+)\.(?:cdn\.)?digitaloceanspaces\.com\b", _do_vhost),
     _simple("DO Spaces", r"(?<![a-z0-9.\-])([a-z0-9\-]+)\.digitaloceanspaces\.com/([a-z0-9][a-z0-9.\-]{1,62})", _do_path),
 ]
-
 
 def discover_cloud_refs(text: str, referring_url: str = "") -> list[CloudRef]:
     """Scan arbitrary text (page HTML or JS) for cloud-storage references."""
@@ -218,7 +178,6 @@ def discover_cloud_refs(text: str, referring_url: str = "") -> list[CloudRef]:
                 prev.referring_pages |= ref.referring_pages
     return list(out.values())
 
-
 def _target_labels(target_domain: str) -> set:
     """Distinctive labels of the target domain used to tie a bucket to it.
     Heuristic: domain labels of length >= 4 that are not a common TLD/SLD word."""
@@ -229,7 +188,6 @@ def _target_labels(target_domain: str) -> set:
         if len(part) >= 4 and part not in stop:
             labels.add(part)
     return labels
-
 
 class CloudHarvester:
     """Collects cloud-storage references and probes target-linked ones.
@@ -282,7 +240,7 @@ class CloudHarvester:
                      and r.probe_url]
         for r in self.refs.values():
             if r.probe_style == _INFO:
-                continue  # access already set at detection (e.g. r2.dev)
+                continue
             if r.probe_style == _NONE:
                 r.access = "detected (needs auth to test)"
             elif not r.target_linked:
@@ -315,7 +273,7 @@ class CloudHarvester:
         try:
             async with session.get(ref.probe_url, allow_redirects=True, **kwargs) as resp:
                 status = resp.status
-                body = await resp.content.read(4096)  # only the head of the listing
+                body = await resp.content.read(4096)
         except asyncio.TimeoutError:
             ref.access = "probe timeout"
             return
@@ -337,7 +295,6 @@ class CloudHarvester:
         return sum(1 for r in self.refs.values() if r.access.startswith("PUBLIC"))
 
     def report_rows(self) -> list[list[str]]:
-        # PUBLIC first, then target-linked, then the rest; stable by bucket.
         def rank(r: CloudRef):
             return (0 if r.access.startswith("PUBLIC") else
                     1 if r.target_linked else 2, r.provider, r.bucket)

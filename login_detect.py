@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-login_detect.py — login-portal detection for FunnelWeb (content-analysis).
+login_detect.py, login-portal detection for FunnelWeb (content-analysis).
 
 Inspects HTML FunnelWeb already fetched (zero extra requests) to flag login /
 auth portals.
 
 Gate (operator policy, see FW-2 note in detect_login): a page is flagged only
-when it has BOTH a password field AND a username/email field — a real login form.
+when it has BOTH a password field AND a username/email field, a real login form.
 This was deliberately tightened from an earlier "any 2 signals" rule because
 contact/newsletter/search forms (email or text field, no password) produced ~173
 false positives. Consequences of the strict gate, by design:
   - password-only pages are NOT flagged on their own;
-  - SSO-only pages ("Sign in with X" button, no fields) are NOT flagged — one SSO
+  - SSO-only pages ("Sign in with X" button, no fields) are NOT flagged, one SSO
     covers everything and is trivial to find by hand.
 Corroborating signals (URL/title keywords, form action/id/class ~ login, OAuth/
 SAML/Okta/Auth0/ADFS/wp-login markers) refine the label but never trigger a flag
 on their own.
 
-Detection ONLY — never interacts with the portal (no cred submission, no probing).
+Detection ONLY, never interacts with the portal (no cred submission, no probing).
 External IdP pages (Okta/Auth0/Google SSO) that DO present fields are flagged but
 labeled so they aren't mistaken for a target-owned portal.
 """
@@ -44,12 +44,11 @@ _PROTO_MARKERS = {
     "basic-auth-form": re.compile(r'www-authenticate', re.IGNORECASE),
 }
 
-
 @dataclass
 class LoginFinding:
     url: str = ""
-    confidence: str = ""       # HIGH / MEDIUM / LOW
-    auth_type: str = ""        # form / oauth / saml / platform / basic
+    confidence: str = ""
+    auth_type: str = ""
     signals: list = field(default_factory=list)
     is_external_idp: bool = False
 
@@ -60,14 +59,12 @@ class LoginFinding:
         note += " · " + ", ".join(self.signals)
         return ["Login Portal", self.url, self.url, "", note]
 
-
 def _form_looks_like_login(html: str) -> bool:
     for m in _FORM_RE.finditer(html):
         tag = m.group(0).lower()
         if any(w in tag for w in _LOGIN_WORDS):
             return True
     return False
-
 
 def detect_login(content: str, url: str, title: str = "") -> LoginFinding | None:
     """Return a LoginFinding if this page looks like a login portal, else None."""
@@ -93,7 +90,6 @@ def detect_login(content: str, url: str, title: str = "") -> LoginFinding | None
     if any(h in t for h in _URL_TITLE_HINTS):
         signals.append("title-hint")
 
-    # protocol / platform markers
     for name, rx in _PROTO_MARKERS.items():
         if rx.search(content) or rx.search(url):
             signals.append(name)
@@ -104,7 +100,6 @@ def detect_login(content: str, url: str, title: str = "") -> LoginFinding | None
             elif name == "basic-auth-form":
                 auth_type = "basic"
 
-    # external IdP?
     host = urlparse(url).hostname or ""
     is_external = any(idp in host or idp in content.lower()[:5000]
                       for idp in _EXTERNAL_IDP)
@@ -113,23 +108,12 @@ def detect_login(content: str, url: str, title: str = "") -> LoginFinding | None
         if auth_type == "form":
             auth_type = "platform"
 
-    # FW-2: require a STRONG anchor to flag at all — a password OR username/email
-    # input field, or a login-named form. Bare url/title keyword hints are
-    # corroborating only, never a sole trigger (kills the over-flagging where any
-    # /account or /author page matched).
-    # Operator policy: require BOTH a password field AND a username/email field.
-    # A real login portal has both. Contact/newsletter/search forms carry an
-    # email or text input but NO password, so they no longer match (this killed
-    # the ~173 false positives from a contact form). SSO-only pages (a
-    # "Sign in with X" button, no fields) are intentionally NOT flagged — one SSO
-    # covers everything and is trivial to find by hand.
     if not (has_pw and has_user):
         return None
-    confidence = "HIGH"   # both anchors present
+    confidence = "HIGH"
 
     return LoginFinding(url=url, confidence=confidence, auth_type=auth_type,
                         signals=signals, is_external_idp=is_external)
-
 
 class LoginRegistry:
     """Collects login portals across the crawl, deduped by normalized URL."""
@@ -141,7 +125,6 @@ class LoginRegistry:
         if finding is None:
             return
         key = finding.url.rstrip("/").lower()
-        # keep the higher-confidence version if seen twice
         existing = self._by_url.get(key)
         rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
         if existing is None or rank.get(finding.confidence, 3) < rank.get(existing.confidence, 3):

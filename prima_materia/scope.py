@@ -3,7 +3,7 @@
 Structurally prevents the pipeline from touching anything outside the authorized
 engagement scope. Every target is checked against an allowlist of CIDRs and
 hostnames before any nmap process is launched. A target outside scope raises
-ScopeViolation and halts the run — this is intentional and must not be caught
+ScopeViolation and halts the run, this is intentional and must not be caught
 and ignored.
 
 The allowlist supports:
@@ -22,18 +22,15 @@ from __future__ import annotations
 import ipaddress
 from pathlib import Path
 
-
 class ScopeViolation(Exception):
     """Raised when a target is not covered by the authorization allowlist."""
-
 
 class ScopeGuard:
     def __init__(self) -> None:
         self._networks: list[ipaddress._BaseNetwork] = []
         self._exact_hosts: set[str] = set()
-        self._wildcards: list[str] = []   # stored as ".client.com" suffixes
+        self._wildcards: list[str] = []
 
-    # ---- loading ----
     @classmethod
     def from_file(cls, path: str | Path) -> "ScopeGuard":
         guard = cls()
@@ -49,20 +46,16 @@ class ScopeGuard:
     def add_rule(self, rule: str) -> None:
         rule = rule.strip().lower()
         if rule.startswith("*."):
-            # wildcard suffix: *.client.com -> matches a.client.com, a.b.client.com
-            self._wildcards.append(rule[1:])  # store ".client.com"
+            self._wildcards.append(rule[1:])
             return
         try:
-            # strict=False so a bare IP or a CIDR both parse
             net = ipaddress.ip_network(rule, strict=False)
             self._networks.append(net)
             return
         except ValueError:
             pass
-        # treat as an exact hostname
         self._exact_hosts.add(rule)
 
-    # ---- checking ----
     def _is_ip_in_scope(self, ip: ipaddress._BaseAddress) -> bool:
         return any(ip in net for net in self._networks)
 
@@ -89,11 +82,6 @@ class ScopeGuard:
         """
         t = target.strip().lower()
 
-        # CIDR network target (has a prefix): authorized only if it's fully
-        # contained within one of the allowlisted networks. ip_address() below
-        # can't parse a CIDR, so this must be handled FIRST — otherwise a valid
-        # in-scope CIDR falls through to the hostname branch and is wrongly
-        # rejected as "Hostname .../29 is not in the authorized allowlist".
         if "/" in t:
             try:
                 net = ipaddress.ip_network(t, strict=False)
@@ -103,7 +91,6 @@ class ScopeGuard:
                 raise ScopeViolation(
                     f"Network {target} is not within any authorized CIDR/range")
             except ValueError:
-                # not a parseable network -> fall through to hostname handling
                 pass
 
         try:
@@ -112,7 +99,6 @@ class ScopeGuard:
                 return
             raise ScopeViolation(f"IP {target} is not within any authorized CIDR/range")
         except ValueError:
-            # not an IP literal -> treat as hostname
             if self._is_host_in_scope(t):
                 return
             raise ScopeViolation(f"Hostname {target} is not in the authorized allowlist")
@@ -138,21 +124,15 @@ class ScopeGuard:
         """
         targets: list[str] = []
 
-        # exact hostnames first
         targets.extend(sorted(self._exact_hosts))
 
-        # networks: expand, but guard against huge ranges
         total = 0
         for net in self._networks:
             n = net.num_addresses
-            # for a single-host network (/32 or /128) hosts() may be empty,
-            # so handle that explicitly
             if n == 1:
                 targets.append(str(net.network_address))
                 total += 1
                 continue
-            # count BEFORE materializing so a broad range (e.g. a /8) trips the
-            # guard instead of building a giant host list in memory first.
             usable = n - 2 if n > 2 else n
             if total + usable > max_hosts:
                 raise ValueError(
@@ -163,7 +143,6 @@ class ScopeGuard:
             total += len(hosts)
             targets.extend(str(h) for h in hosts)
 
-        # de-dupe, preserve order
         seen: set[str] = set()
         uniq: list[str] = []
         for t in targets:

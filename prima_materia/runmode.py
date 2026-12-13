@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Global run-mode state: unattended (default) vs manual.
 
-nigredo runs UNATTENDED by default — it can scan for hours or days, so it must
+nigredo runs UNATTENDED by default, it can scan for hours or days, so it must
 never block waiting for input partway through. Every interactive prompt helper
 checks `is_unattended()` and returns its default instead of blocking.
 
@@ -14,10 +14,9 @@ interview.py) and stashed here, so even unattended runs have them ready.
 """
 from __future__ import annotations
 
-_UNATTENDED = True          # default: fire-and-forget
-_ANSWERS: dict = {}         # pre-collected answers from the startup interview
-_NOTES: list = []           # caveats to surface in the final report/output
-
+_UNATTENDED = True
+_ANSWERS: dict = {}
+_NOTES: list = []
 
 def add_note(note: str) -> None:
     """Record a caveat (e.g. a value was derived/unverified) to surface at the
@@ -25,18 +24,14 @@ def add_note(note: str) -> None:
     if note not in _NOTES:
         _NOTES.append(note)
 
-
 def get_notes() -> list:
     return list(_NOTES)
-
 
 def set_manual(manual: bool) -> None:
     global _UNATTENDED
     _UNATTENDED = not manual
 
-
 _VERBOSE = False
-
 
 def set_verbose(v: bool) -> None:
     """Quiet by default: only HEARTHBEAT + current tool name print. --verbose
@@ -44,27 +39,21 @@ def set_verbose(v: bool) -> None:
     global _VERBOSE
     _VERBOSE = bool(v)
 
-
 def is_verbose() -> bool:
     return _VERBOSE
-
 
 def is_unattended() -> bool:
     return _UNATTENDED
 
-
 def stash(key: str, value) -> None:
     _ANSWERS[key] = value
-
 
 def answer(key: str, default=None):
     """Return a pre-collected answer, or the given default if none was set."""
     return _ANSWERS.get(key, default)
 
-
 def has_answer(key: str) -> bool:
     return key in _ANSWERS
-
 
 def prompt_choice(prompt: str, valid, default=None, *,
                   quit_tokens=("q", "quit")):
@@ -76,12 +65,12 @@ def prompt_choice(prompt: str, valid, default=None, *,
       case-insensitively after strip().
     - blank input selects `default` when `default is not None`; if `default` is
       None, blank is NOT accepted and the prompt repeats.
-    - EOF (piped/closed stdin) returns `default` immediately — never loops, so a
+    - EOF (piped/closed stdin) returns `default` immediately, never loops, so a
       non-interactive run can't hang here.
     - a token in `quit_tokens` (and not overridden by `valid`) raises
       KeyboardInterrupt so callers can treat it as an operator quit.
 
-    NOTE: this helper does NOT itself check is_unattended() — callers that should
+    NOTE: this helper does NOT itself check is_unattended(), callers that should
     auto-proceed when unattended must gate on that BEFORE calling (as _gate does),
     while the startup interview intentionally prompts even in unattended mode.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# nigredo — convenience launcher
+# nigredo, convenience launcher
 #
 # Wraps the run command so you don't have to type the uv incantation by hand.
 # It does exactly this, nothing hidden:
@@ -8,7 +8,7 @@
 #     uv run python run.py <subcommand>
 #     uv run python -m prima_materia.adjudicator <args>
 #
-# nigredo runs as a NORMAL USER — no sudo. Raw nmap scans work because setup.sh
+# nigredo runs as a NORMAL USER, no sudo. Raw nmap scans work because setup.sh
 # grants nmap the cap_net_raw capability (see ./setup.sh). Running as the user
 # means nothing can be escalated to root, your ~/.config tool settings (e.g.
 # subfinder API keys) are read normally, and output files are owned by you.
@@ -72,10 +72,10 @@ case "$CMD" in
     *) echo "Unknown command: $CMD"; echo; usage ;;
 esac
 
-# nigredo runs as the current user — NO auto-sudo. nmap's cap_net_raw (granted
+# nigredo runs as the current user, NO auto-sudo. nmap's cap_net_raw (granted
 # by setup.sh) covers raw scans; nothing else in the pipeline needs root. If
 # you deliberately launched this under sudo, it still runs fine (caps are moot
-# as root). Extra args ("$@") — e.g. the adjudicator's --folder / --audit-only —
+# as root). Extra args ("$@"), e.g. the adjudicator's --folder / --audit-only , 
 # are forwarded verbatim.
 if [ "$MODE" = "module" ]; then
     exec uv run python -m "$SUBCMD" "$@"

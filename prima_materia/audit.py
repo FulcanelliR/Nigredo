@@ -1,9 +1,9 @@
-"""Audit completeness — every tool records what it did, so a run is fully
+"""Audit completeness, every tool records what it did, so a run is fully
 legible and a finding can be traced back to tool -> command -> targets -> scope.
 
 WHY THIS EXISTS
   Before this, some tools (especially API-based ones like the LinkedIn/email
-  enum and snov) ran WITHOUT logging anything — so a silent skip or an empty
+  enum and snov) ran WITHOUT logging anything, so a silent skip or an empty
   result was indistinguishable from a bug. If a tool doesn't say "I ran, against
   these targets, and here's what I did", you can't tell "found nothing" from
   "never ran". This module gives every tool a uniform way to record:
@@ -20,7 +20,6 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-
 def log_action(command_log: Path, tool: str, action: str) -> None:
     """Append one line to the unified commands.log describing what a tool did.
 
@@ -34,8 +33,7 @@ def log_action(command_log: Path, tool: str, action: str) -> None:
         with open(command_log, "a") as f:
             f.write(f"[{ts}] [{tool}] {action}\n")
     except OSError:
-        pass  # logging must never break a run
-
+        pass
 
 def append_error(outdir: Path, tool: str, detail: str,
                  exit_code=None, completed: bool = False) -> Path | None:
@@ -64,15 +62,10 @@ def append_error(outdir: Path, tool: str, detail: str,
             f.write(f"{'-' * 60}\n")
             f.write(f"[{ts}] [{tool}] status={status}{ec}\n")
             f.write(f"{detail.rstrip()}\n")
-        # FURNACE ALERT: for the basic, loud-worthy tool failures (write / save /
-        # connect), announce it prominently to the terminal so a silent failure
-        # (like ffuf not writing its output) can't slip by unnoticed. The XXXX is
-        # the actual error condition.
         _furnace_alert(tool, detail)
         return p
     except OSError:
-        return None  # error logging must never break a run
-
+        return None
 
 _FURNACE_TRIGGERS = (
     ("failed to write", "failed to write"),
@@ -89,7 +82,6 @@ _FURNACE_TRIGGERS = (
     ("cannot write", "failed to write"),
 )
 
-
 def _furnace_alert(tool: str, detail: str) -> None:
     """Loud terminal alert for basic write/save/connect failures.
     'The fire sparks inside the furnace - Error - <what happened>'."""
@@ -100,7 +92,7 @@ def _furnace_alert(tool: str, detail: str) -> None:
             reason = label
             break
     if not reason:
-        return  # only the loud-worthy basic errors get the furnace alarm
+        return
     try:
         print("\n" + "=" * 60)
         print(f"  \U0001f525 The fire sparks inside the furnace - Error - "
@@ -108,7 +100,6 @@ def _furnace_alert(tool: str, detail: str) -> None:
         print("=" * 60 + "\n", flush=True)
     except Exception:  # noqa: BLE001
         pass
-
 
 def save_targets(outdir: Path, tool: str, targets) -> Path | None:
     """Write the exact target list a tool ran against to <tool>_targets.txt.
@@ -129,12 +120,11 @@ def save_targets(outdir: Path, tool: str, targets) -> Path | None:
     p = Path(outdir) / f"{safe}_targets.txt"
     try:
         existing = p.read_text().splitlines() if p.exists() else []
-        merged = list(dict.fromkeys([*existing, *items]))  # append + dedupe, keep order
+        merged = list(dict.fromkeys([*existing, *items]))
         p.write_text("\n".join(merged) + "\n")
         return p
     except OSError:
         return None
-
 
 def record_targeting(outdir: Path, tool: str, host: str, wordlists,
                      extensions: str = "", highvalue: bool = False,
@@ -145,7 +135,7 @@ def record_targeting(outdir: Path, tool: str, host: str, wordlists,
     high-value bundle each host was given, in one consolidated file at the
     engagement root. The operator can watch targeting decisions live in the
     terminal, and if they step away, read targeting.log afterward to see exactly
-    what each host got (pair the DONE lines for what succeeded). Never raises —
+    what each host got (pair the DONE lines for what succeeded). Never raises , 
     logging must not break a run.
     """
     try:
@@ -170,7 +160,6 @@ def record_targeting(outdir: Path, tool: str, host: str, wordlists,
     except Exception:  # noqa: BLE001
         pass
 
-
 def record_outcome(outdir: Path, tool: str, host: str, outcome: str) -> None:
     """Append one DONE line to targeting.log AND print it: the per-host result
     (e.g. '12 hit(s)', 'skipped (dead)', 'rate-limited', '2/2 pass(es) produced
@@ -184,11 +173,10 @@ def record_outcome(outdir: Path, tool: str, host: str, outcome: str) -> None:
     except Exception:  # noqa: BLE001
         pass
 
-
 def mark_complete(outdir: Path, tool: str, domain: str = "") -> Path | None:
     """Drop a completion marker (<tool>[_<domain>].done) once a tool finishes
     cleanly. Resume checks THIS (not just the output file) so a tool that
-    stalled/crashed mid-write — leaving a partial output file — is re-run rather
+    stalled/crashed mid-write, leaving a partial output file, is re-run rather
     than mistaken for complete."""
     safe = _safe(tool)
     name = f"{safe}_{_safe(domain)}.done" if domain else f"{safe}.done"
@@ -199,7 +187,6 @@ def mark_complete(outdir: Path, tool: str, domain: str = "") -> Path | None:
     except OSError:
         return None
 
-
 def is_complete(outdir: Path, tool: str, domain: str = "") -> bool:
     """True if a completion marker exists for this tool (+domain). Used by resume
     to skip a stage whose output is known-good, and to re-run one that isn't."""
@@ -207,9 +194,8 @@ def is_complete(outdir: Path, tool: str, domain: str = "") -> bool:
     name = f"{safe}_{_safe(domain)}.done" if domain else f"{safe}.done"
     return (Path(outdir) / name).is_file()
 
-
 def output_nonempty(path: Path) -> bool:
-    """True if an output file exists AND has real content — the 'did this tool
+    """True if an output file exists AND has real content, the 'did this tool
     produce anything' check. A file that exists but is blank means the tool ran
     and found nothing (or stalled); callers decide which. Combined with a
     completion marker, this distinguishes 'complete + empty' (skip, found
@@ -219,7 +205,6 @@ def output_nonempty(path: Path) -> bool:
         return p.is_file() and p.stat().st_size > 0
     except OSError:
         return False
-
 
 def _safe(name: str) -> str:
     """Filesystem-safe token from a tool/domain name."""

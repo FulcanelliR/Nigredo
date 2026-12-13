@@ -1,6 +1,6 @@
 """Campaign launcher tests: readiness detection, the explicit-run guardrails
 (bare run refuses, completed clients skipped unless --force), and the
-spawn/poll/collect loop. No real scans — children are faked — and no pytest
+spawn/poll/collect loop. No real scans, children are faked, and no pytest
 fixtures, so this runs under the plain run_all.py runner anywhere.
 """
 import contextlib
@@ -14,7 +14,6 @@ from pathlib import Path
 import prima_materia.campaign as C
 from prima_materia.recon_config import ReconConfig
 
-
 @contextlib.contextmanager
 def _workspace():
     prev = os.getcwd()
@@ -27,17 +26,12 @@ def _workspace():
         finally:
             os.chdir(prev)
 
-
 def _mkclient(results, name, body, marker=True):
     (results / name).mkdir(parents=True, exist_ok=True)
-    # Recon readiness now keys on domains.txt (recon scope), NOT targets.txt
-    # (scan scope) — feeding scan targets as recon domains made recon run against
-    # IPs. Write both so the client is recon-ready and has scan scope.
     (results / name / "domains.txt").write_text(body)
     (results / name / "targets.txt").write_text(body)
     if marker:
         (results / name / C.CAMPAIGN_MARKER).write_text("x")
-
 
 @contextlib.contextmanager
 def _fake_popen(rc_for):
@@ -67,13 +61,11 @@ def _fake_popen(rc_for):
     finally:
         subprocess.Popen = orig
 
-
 def _args(**kw):
     base = dict(recon_config="recon_config.json", clients=[], max_parallel=2,
                 dry_run=False, all=False, force=False)
     base.update(kw)
     return types.SimpleNamespace(**base)
-
 
 def test_ready_targets_parses_and_skips_empty():
     with _workspace():
@@ -84,7 +76,6 @@ def test_ready_targets_parses_and_skips_empty():
         assert C._ready_targets(results, "empty") is None
         assert C._ready_targets(results, "missing") is None
 
-
 def test_init_scaffolds_and_marks():
     with _workspace():
         assert C.cmd_campaign_init(_args(clients=["acme", "globex"])) == 0
@@ -93,9 +84,7 @@ def test_init_scaffolds_and_marks():
             assert (Path("results") / c / C.CAMPAIGN_MARKER).is_file()
         assert set(C._discover_clients(Path("results"))) == {"acme", "globex"}
 
-
 def test_bare_run_refuses_and_spawns_nothing():
-    # no names + no --all: must refuse (return 2), never launch
     with _workspace():
         results = Path("results")
         _mkclient(results, "acme", "acme.com\n")
@@ -110,7 +99,6 @@ def test_bare_run_refuses_and_spawns_nothing():
         finally:
             subprocess.Popen = orig
 
-
 def test_named_client_runs_only_that_client():
     with _workspace():
         results = Path("results")
@@ -122,30 +110,23 @@ def test_named_client_runs_only_that_client():
         assert (results / "acme" / "recon_config.json").is_file()
         assert not (results / "globex" / "recon_config.json").is_file()
 
-
 def test_all_skips_completed_unless_forced():
     with _workspace():
         results = Path("results")
         _mkclient(results, "acme", "acme.com\n")
         _mkclient(results, "globex", "globex.com\n")
-        # acme already completed
         (results / "acme" / "final_report.xlsx").write_text("done")
 
         with _fake_popen(lambda c: 0):
             rc = C.cmd_campaign_run(_args(all=True))
         assert rc == 0
-        # acme skipped (completed), globex ran. domains.txt now exists for BOTH
-        # from _mkclient (operator seeds it), so use the launch log as the
-        # "did this client actually run" signal instead.
         assert not (results / "acme" / "campaign_run.log").exists()
         assert (results / "globex" / "campaign_run.log").exists()
 
-        # now force: acme runs too
         with _fake_popen(lambda c: 0):
             rc = C.cmd_campaign_run(_args(all=True, force=True))
         assert rc == 0
         assert (results / "acme" / "campaign_run.log").exists()
-
 
 def test_all_collects_mixed_exit_codes():
     with _workspace():
@@ -154,9 +135,8 @@ def test_all_collects_mixed_exit_codes():
         _mkclient(results, "globex", "globex.com\n")
         with _fake_popen(lambda c: 1 if c == "acme" else 0):
             rc = C.cmd_campaign_run(_args(all=True))
-        assert rc == 1     # one failed -> overall non-zero
+        assert rc == 1
         assert (results / "globex" / "recon_config.json").is_file()
-
 
 def test_dry_run_spawns_nothing():
     with _workspace():
@@ -173,7 +153,6 @@ def test_dry_run_spawns_nothing():
         finally:
             subprocess.Popen = orig
 
-
 def test_done_marker_marks_completed():
     with _workspace():
         results = Path("results")
@@ -182,22 +161,18 @@ def test_done_marker_marks_completed():
         (results / "acme" / C.DONE_MARKER).write_text("done")
         assert C._is_completed(results, "acme") is True
 
-
 def test_report_file_is_completion_fallback():
     with _workspace():
         results = Path("results")
         _mkclient(results, "acme", "acme.com\n")
         (results / "acme" / "final_report.xlsx").write_text("x")
-        assert C._is_completed(results, "acme") is True   # fallback path
-
+        assert C._is_completed(results, "acme") is True
 
 def test_resume_prompt_runs_interrupted_when_confirmed(monkeypatch=None):
-    # bare run with an interrupted client: answering 'y' resumes just that client
     import builtins
     with _workspace():
         results = Path("results")
         _mkclient(results, "globex", "globex.com\n")
-        # interrupted = has state, no done-marker
         (results / "globex" / "recon_state.json").write_text('{"done":{}}')
 
         orig_input = builtins.input
@@ -208,9 +183,7 @@ def test_resume_prompt_runs_interrupted_when_confirmed(monkeypatch=None):
                 rc = C.cmd_campaign_run(_args(clients=[]))
             finally:
                 builtins.input = orig_input
-        # globex should have been launched (per-client config written)
         assert (results / "globex" / "recon_config.json").is_file()
-
 
 def test_bare_run_declined_resume_leaves_alone():
     import builtins

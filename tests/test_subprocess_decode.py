@@ -16,9 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-
 PKG = Path(__file__).resolve().parent.parent / "prima_materia"
-
 
 def test_no_unguarded_text_subprocess_calls():
     """Every text=True / universal_newlines=True on a subprocess call must carry
@@ -27,21 +25,18 @@ def test_no_unguarded_text_subprocess_calls():
     call_re = re.compile(r"subprocess|_sp\.(run|Popen|check_output)|\.run\(|\.Popen\(")
     for py in sorted(PKG.glob("*.py")):
         text = py.read_text()
-        # collapse multi-line calls so text=True and errors= on different lines
-        # are seen together: scan each logical call region crudely by line window.
         lines = text.splitlines()
         for i, ln in enumerate(lines):
             if "text=True" not in ln and "universal_newlines=True" not in ln:
                 continue
             if "wrap_text=True" in ln and "text=True" not in ln.replace("wrap_text=True", ""):
-                continue  # openpyxl alignment, not subprocess
+                continue
             window = "\n".join(lines[max(0, i - 4):i + 5])
             if not call_re.search(window):
-                continue  # not a subprocess call
+                continue
             if "errors=" not in window:
                 offenders.append(f"{py.name}:{i + 1}: {ln.strip()}")
     assert not offenders, "unguarded text=True subprocess decode(s):\n" + "\n".join(offenders)
-
 
 def test_httpx_liveness_survives_bad_byte_in_child_output():
     """run_httpx_liveness must not crash when httpx emits a 0x92 byte."""
@@ -57,8 +52,6 @@ def test_httpx_liveness_survives_bad_byte_in_child_output():
     real_run = subprocess.run
 
     def fake_run(cmd, *a, **k):
-        # emulate httpx echoing a scraped URL containing 0x92 on stdout,
-        # preserving the real kwargs the code passes (text=True, errors=replace)
         return real_run([r"printf", r"https://example.com/li\x92ve\n"], *a, **k)
 
     WD.subprocess.run = fake_run
@@ -67,9 +60,7 @@ def test_httpx_liveness_survives_bad_byte_in_child_output():
             disc, d, cmdlog, proxy="", retries=3, dry_run=False)
     finally:
         WD.subprocess.run = real_run
-    # returns a set (possibly empty) rather than raising
     assert result is None or isinstance(result, set)
-
 
 if __name__ == "__main__":
     test_no_unguarded_text_subprocess_calls()

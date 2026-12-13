@@ -10,7 +10,7 @@ existing client's scan results, without re-running the nmap scan chain. It:
   4. runs just the chosen tool against those endpoints
   5. writes a TIMESTAMPED scan_summary so the existing report is never overwritten
 
-The gate prompt is skipped — the operator already chose this tool from the menu.
+The gate prompt is skipped, the operator already chose this tool from the menu.
 """
 from __future__ import annotations
 
@@ -23,13 +23,11 @@ from .tools import (build_tool_config, run_nuclei, run_feroxbuster,
                     run_testssl, run_sns, run_sshaudit)
 from . import probe as probe_mod
 
-
 def _list_clients(results_dir: Path) -> list[str]:
     if not results_dir.exists():
         return []
     return sorted(p.name for p in results_dir.iterdir()
                   if p.is_dir() and (p / "results.json").exists())
-
 
 def _choose_client(results_dir: Path) -> str | None:
     clients = _list_clients(results_dir)
@@ -53,7 +51,6 @@ def _choose_client(results_dir: Path) -> str | None:
     print("  (invalid choice)")
     return None
 
-
 def _reprobe_web_endpoints(outdir: Path, cfg: Config,
                            command_log: Path) -> tuple[list[str], list[str]]:
     """Re-probe the host:port web endpoints from results.json, returning
@@ -63,7 +60,6 @@ def _reprobe_web_endpoints(outdir: Path, cfg: Config,
     results = json.loads((outdir / "results.json").read_text())
     web_urls: list[str] = []
     tls_eps: list[str] = []
-    # candidate web ports: anything that looks like http(s) or a web-ish port
     web_ports = {80, 443, 8000, 8008, 8080, 8443, 8888, 9443, 3000, 5000}
     for addr, info in results.items():
         for svc in info.get("services", []):
@@ -81,12 +77,10 @@ def _reprobe_web_endpoints(outdir: Path, cfg: Config,
             if pr.scheme and not pr.is_redirect:
                 web_urls.append(pr.url)
                 if pr.scheme == "https":
-                    # verify real TLS before adding to the testssl list
                     if probe_mod.verify_tls(addr, port,
                                             timeout=cfg.probe_connect_timeout):
                         tls_eps.append(f"{addr}:{port}")
     return sorted(set(web_urls)), sorted(set(tls_eps))
-
 
 def _ssh_endpoints(outdir: Path) -> list[tuple[str, int]]:
     results = json.loads((outdir / "results.json").read_text())
@@ -97,7 +91,6 @@ def _ssh_endpoints(outdir: Path) -> list[tuple[str, int]]:
                     or int(svc.get("port", 0)) == 22):
                 eps.append((addr, int(svc.get("port", 22))))
     return eps
-
 
 def _timestamped_workbook(outdir: Path) -> None:
     """Build a fresh, timestamped scan_summary so the existing one is kept."""
@@ -117,7 +110,6 @@ def _timestamped_workbook(outdir: Path) -> None:
     except Exception as e:  # noqa: BLE001
         print(f"[!] workbook build failed: {e}")
 
-
 def run_standalone_phase0_tool(tool: str, results_dir: Path,
                                config_path: str) -> int:
     """Entry point: run one phase-0 tool against an existing client's results."""
@@ -129,7 +121,6 @@ def run_standalone_phase0_tool(tool: str, results_dir: Path,
     tc = build_tool_config(cfg)
     command_log = outdir / "commands.log"
 
-    # SSH-audit doesn't need web probing; everything else does.
     if tool == "sshaudit":
         eps = _ssh_endpoints(outdir)
         if not eps:
@@ -143,7 +134,6 @@ def run_standalone_phase0_tool(tool: str, results_dir: Path,
     web_urls, tls_eps = _reprobe_web_endpoints(outdir, cfg, command_log)
     print(f"[i] {len(web_urls)} live web URL(s), {len(tls_eps)} verified TLS endpoint(s)")
 
-    # write the target files the tools read
     web_file = outdir / "targets" / "web_urls.txt"
     tls_file = outdir / "targets" / "tls_endpoints.txt"
     web_file.parent.mkdir(parents=True, exist_ok=True)

@@ -25,27 +25,20 @@ from pathlib import Path
 PORT_FAMILIES = {"Port scanners", "Service detection", "DNS", "SNMP", "Windows"}
 _SEV = {0: "Informational", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
 
-# ---- detection-method provenance: which plugin found a port, and how ----
-# Maps well-known Nessus discovery pluginIDs to a human method label. This tells
-# us HOW Nessus knew a port was open — a credentialed netstat/WMI enumeration is
-# authoritative; a remote SYN/service probe is reliable but can miss/guess (the
-# '?' cases). Optional: unknown pluginIDs simply aren't tagged.
 _DETECTION_PLUGINS = {
-    "11219": "SYN scan",              # Nessus SYN scanner
-    "10335": "nmap portscan",         # Nessus nmap wrapper
-    "14272": "netstat portscan",      # netstat (credentialed)
-    "34220": "netstat portscan",      # netstat portscanner
-    "25221": "netstat portscan",      # remote-registry netstat
-    "22964": "service detection",     # Service Detection (fingerprint)
+    "11219": "SYN scan",
+    "10335": "nmap portscan",
+    "14272": "netstat portscan",
+    "34220": "netstat portscan",
+    "25221": "netstat portscan",
+    "22964": "service detection",
     "10884": "ping/host-alive",
     "34277": "nmap (xml import)",
 }
-# which of those imply the scan had CREDENTIALS (authoritative results)
 _DETECTION_IS_CREDENTIALED = {
     "14272": True, "34220": True, "25221": True,
 }
 
-# exploit-framework tags Nessus emits (all optional per plugin/version)
 _EXPLOIT_FRAMEWORKS = [
     ("exploit_framework_metasploit", "Metasploit"),
     ("exploit_framework_canvas", "CANVAS"),
@@ -53,10 +46,8 @@ _EXPLOIT_FRAMEWORKS = [
     ("exploit_framework_d2_elliot", "D2 Elliot"),
 ]
 
-
 def _truthy(v: str) -> bool:
     return (v or "").strip().lower() in ("true", "yes", "1")
-
 
 def _new_port_detail(svc: str, proto: str) -> dict:
     """A fresh per-port record with all fields the expanded parser populates.
@@ -65,19 +56,17 @@ def _new_port_detail(svc: str, proto: str) -> dict:
     return {
         "service": svc, "protocol": proto.upper(),
         "findings": [], "outputs": [], "cves": [], "cvss3": [],
-        # --- expanded provenance / exploitability (all optional) ---
         "cvss3_vectors": [],
-        "detected_by": [],          # e.g. ['SYN scan', 'service detection']
-        "credentialed": False,      # True if a credentialed plugin saw it
+        "detected_by": [],
+        "credentialed": False,
         "exploit_available": False,
         "metasploit": [],
         "exploit_frameworks": [],
         "exploit_ease": "",
-        "plugin_types": [],         # 'remote' / 'local'
+        "plugin_types": [],
         "solution": "",
         "synopsis": "",
     }
-
 
 def _host_props(rh) -> dict:
     props = {}
@@ -88,7 +77,6 @@ def _host_props(rh) -> dict:
             if name:
                 props[name] = (tag.text or "").strip()
     return props
-
 
 def parse_nessus(path) -> dict:
     """Return {ip: host_dict}. Each host_dict has:
@@ -116,7 +104,7 @@ def parse_nessus(path) -> dict:
             "hostnames": [fqdn] if fqdn else [],
             "os": props.get("operating-system", ""),
             "open_ports": "",
-            "ports": {},           # (proto, port) -> details
+            "ports": {},
             "findings_by_plugin": {},
         })
 
@@ -137,13 +125,10 @@ def parse_nessus(path) -> dict:
             pid = item.get("pluginID", "")
             pname = item.get("pluginName", "")
 
-            # ---- port/service list: only the port-ish families, tcp, port>0 ----
             if port != 0 and proto == "tcp" and family in PORT_FAMILIES:
                 port_set.add(port)
                 key = (proto, port)
                 pd = host["ports"].setdefault(key, _new_port_detail(svc, proto))
-                # DETECTION METHOD / PROVENANCE — which plugin found this port, and
-                # was it credentialed? This tells us HOW reliable the finding is.
                 if pid in _DETECTION_PLUGINS:
                     method = _DETECTION_PLUGINS[pid]
                     if method not in pd["detected_by"]:
@@ -151,7 +136,6 @@ def parse_nessus(path) -> dict:
                     if _DETECTION_IS_CREDENTIALED.get(pid):
                         pd["credentialed"] = True
 
-            # ---- findings: ANY plugin with severity > 0, attach to its port ----
             if sev > 0 and port != 0:
                 key = (proto, port)
                 pd = host["ports"].setdefault(key, _new_port_detail(svc, proto))
@@ -160,11 +144,9 @@ def parse_nessus(path) -> dict:
                 out = (item.findtext("plugin_output", "") or "").strip()
                 if out:
                     pd["outputs"].append(out)
-                # CVEs (can be multiple)
                 for cve in item.findall("cve"):
                     if cve.text:
                         pd["cves"].append(cve.text.strip())
-                # CVSS v3.1 base score + vector (vector shows attack characteristics)
                 c3 = item.findtext("cvss3_base_score", "")
                 if c3:
                     pd["cvss3"].append(c3.strip())
@@ -172,8 +154,6 @@ def parse_nessus(path) -> dict:
                 if v3 and v3.strip() not in pd["cvss3_vectors"]:
                     pd["cvss3_vectors"].append(v3.strip())
 
-                # ---- EXPLOITABILITY — feeds Cache/PoC + prioritization ----
-                # All optional; absent on Nessus versions/plugins that don't emit them.
                 if _truthy(item.findtext("exploit_available", "")):
                     pd["exploit_available"] = True
                 ms = (item.findtext("metasploit_name", "") or "").strip()
@@ -188,7 +168,6 @@ def parse_nessus(path) -> dict:
                     pd["exploit_ease"] = ease
 
                 # ---- plugin_type: 'remote' (network-observable) vs 'local'
-                # (needs credentials). A local finding implies a credentialed scan. ----
                 ptype = (item.findtext("plugin_type", "") or "").strip().lower()
                 if ptype:
                     if ptype not in pd["plugin_types"]:
@@ -196,21 +175,14 @@ def parse_nessus(path) -> dict:
                     if ptype == "local":
                         pd["credentialed"] = True
 
-                # ---- remediation context for the report (optional) ----
                 for tag in ("solution", "synopsis"):
                     val = (item.findtext(tag, "") or "").strip()
                     if val and not pd[tag]:
                         pd[tag] = val
 
-                # vuln matrix
                 host["findings_by_plugin"].setdefault(pname, []).append(
                     (ip, proto.upper(), port, _SEV.get(sev, "")))
 
-            # ---- host-level findings (port 0): missing patches, EOL OS, SMB
-            # signing, host-wide config. No socket to attach CVE/exploit detail to,
-            # but they MUST still enter the vuln matrix for triage — the old
-            # `port != 0` gate above dropped every host-level finding silently,
-            # which for a triage tool is the worst outcome (a real Critical lost).
             elif sev > 0 and port == 0:
                 host["findings_by_plugin"].setdefault(pname, []).append(
                     (ip, proto.upper(), 0, _SEV.get(sev, "")))
@@ -218,7 +190,6 @@ def parse_nessus(path) -> dict:
         host["open_ports"] = ",".join(str(p) for p in sorted(port_set))
 
     return results
-
 
 def derive_scope_hosts(paths: list[str]) -> list[str]:
     """Extract the host IPs (that have open ports) from one or more .nessus files,
@@ -232,16 +203,15 @@ def derive_scope_hosts(paths: list[str]) -> list[str]:
                    else [0, 0, 0, 0])
     return hosts
 
-
 def seed_scope_from_nessus(paths: list[str], targets_path="targets.txt",
                            assume_yes: bool = False) -> list[str]:
     """Nessus-only scope seeding: when no targets.txt was provided but .nessus
     file(s) are present, derive the scope from the Nessus hosts. Echoes the
-    derived hosts for CONFIRMATION before writing them (guards over-scoping — the
+    derived hosts for CONFIRMATION before writing them (guards over-scoping, the
     analyst sees exactly what will be scanned and approves). Returns the seeded
     host list (empty if declined or none found).
 
-    If both a targets.txt AND Nessus exist, this is NOT called — the explicit
+    If both a targets.txt AND Nessus exist, this is NOT called, the explicit
     targets.txt wins; Nessus is merged separately in the pipeline."""
     hosts = derive_scope_hosts(paths)
     if not hosts:
@@ -255,9 +225,7 @@ def seed_scope_from_nessus(paths: list[str], targets_path="targets.txt",
         try:
             from .runmode import is_unattended
             if is_unattended():
-                # headless/automated run: don't hang on input(). Auto-SKIP seeding
-                # (safer than auto-seeding scope without a human confirming).
-                print("[scope] unattended run — Nessus seeding skipped "
+                print("[scope] unattended run, Nessus seeding skipped "
                       "(no operator to confirm scope).")
                 return []
         except Exception:  # noqa: BLE001
@@ -268,7 +236,7 @@ def seed_scope_from_nessus(paths: list[str], targets_path="targets.txt",
         except EOFError:
             ans = "n"
         if ans not in ("y", "yes"):
-            print("[scope] Nessus seeding declined — no targets seeded.")
+            print("[scope] Nessus seeding declined, no targets seeded.")
             return []
     try:
         from pathlib import Path as _P
@@ -278,7 +246,6 @@ def seed_scope_from_nessus(paths: list[str], targets_path="targets.txt",
         print(f"[scope] could not write {targets_path}: {e}")
         return []
     return hosts
-
 
 def to_target_dict(results: dict) -> dict:
     """Reduce the rich parse to the simple {ip: {address, hostnames, open_ports,
@@ -295,7 +262,6 @@ def to_target_dict(results: dict) -> dict:
         }
     return out
 
-
 def load(path) -> dict:
     """Parse and return the RICH results (for the workbook + target seeding)."""
     results = parse_nessus(path)
@@ -305,7 +271,6 @@ def load(path) -> dict:
     print(f"[nessus] parsed {len(results)} host(s), {total_ports} port(s), "
           f"{total_find} finding(s) from {Path(path).name}")
     return results
-
 
 def load_multi(paths: list[str]) -> dict:
     """Parse several .nessus files and merge them into one rich result set.
@@ -335,13 +300,11 @@ def load_multi(paths: list[str]) -> dict:
             c.setdefault("sources", [])
             if fname not in c["sources"]:
                 c["sources"].append(fname)
-            # union hostnames
             for fq in h["hostnames"]:
                 if fq and fq not in c["hostnames"]:
                     c["hostnames"].append(fq)
             if not c.get("os") and h.get("os"):
                 c["os"] = h["os"]
-            # union ports + their findings
             for key, pd in h["ports"].items():
                 if key not in c["ports"]:
                     c["ports"][key] = pd
@@ -351,9 +314,6 @@ def load_multi(paths: list[str]) -> dict:
                     cp["outputs"].extend(pd["outputs"])
                     cp["cves"].extend(pd["cves"])
                     cp["cvss3"].extend(pd["cvss3"])
-                    # merge exploitability/provenance too — a host recurring across
-                    # files must not keep only file-1's values (file-2 may carry the
-                    # exploit flag / Metasploit module that feeds prioritization).
                     for _lk in ("cvss3_vectors", "metasploit", "exploit_frameworks",
                                 "detected_by", "plugin_types"):
                         for _v in pd.get(_lk, []):
@@ -366,12 +326,8 @@ def load_multi(paths: list[str]) -> dict:
                     for _sk in ("exploit_ease", "solution", "synopsis"):
                         if not cp.get(_sk) and pd.get(_sk):
                             cp[_sk] = pd[_sk]
-            # union the vuln matrix too — previously only file-1's findings_by_plugin
-            # survived, so a new plugin finding for a recurring host was dropped from
-            # the rendered matrix even though routing still saw it via ports[].
             for _pn, _entries in h.get("findings_by_plugin", {}).items():
                 c.setdefault("findings_by_plugin", {}).setdefault(_pn, []).extend(_entries)
-            # rebuild open_ports
             allp = {int(port) for (_pr, port) in c["ports"].keys()}
             c["open_ports"] = ",".join(str(x) for x in sorted(allp))
     total_ports = sum(len(h["ports"]) for h in combined.values())

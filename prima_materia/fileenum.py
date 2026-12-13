@@ -13,14 +13,14 @@ Key behaviors:
     plus the apex domain. The crawler and file extractors reject any URL whose
     host isn't in that derived allowlist. Out-of-allowlist URLs are logged for
     review rather than silently dropped or blindly fetched.
-  - PLATFORM_PATTERNS expanded — used ONLY for the Platform label, not for scope.
+  - PLATFORM_PATTERNS expanded, used ONLY for the Platform label, not for scope.
   - De-duplication of file URLs before download (normalized), so the same file
     isn't fetched twice.
   - LinkedIn/email mode lives in a separate phase.
 
 The metadata fields kept are the ones that regularly carry useful/private intel:
 Author, Creator, CreatorTool/Producer, LastModifiedBy, Company, Created,
-Modified — plus URL/FileName/FileType/Platform for context.
+Modified, plus URL/FileName/FileType/Platform for context.
 """
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ from urllib.parse import urlparse, unquote, parse_qs, urljoin
 
 import requests
 
-# Optional parsers — degrade gracefully if a library isn't installed.
 try:
     from bs4 import BeautifulSoup
 except Exception:
@@ -70,8 +69,6 @@ try:
 except Exception:
     serp_search = None
 
-
-# ---------------- Cleaned metadata schema ----------------
 @dataclass
 class FileRow:
     URL: str
@@ -79,24 +76,21 @@ class FileRow:
     FileType: str
     Platform: str
     Author: str = ""
-    Creator: str = ""           # authoring app/person (PDF /Creator, Office author)
-    CreatorTool: str = ""       # PDF /Producer or Office application (tool+version)
-    Producer: str = ""          # PDF /Producer (exact producing library/tool)
+    Creator: str = ""
+    CreatorTool: str = ""
+    Producer: str = ""
     LastModifiedBy: str = ""
     Company: str = ""
-    Software: str = ""          # software + version (vuln stack angle)
-    Template: str = ""          # document template (classic OSINT dork field)
+    Software: str = ""
+    Template: str = ""
     Created: str = ""
     Modified: str = ""
-    # kept for the raw artifact / triage, not the cleaned report
     SHA256: str = ""
-    LocalPath: str = ""     # where the downloaded file was saved (for exiftool + artifact)
+    LocalPath: str = ""
     TextFindings: str = ""
-    Sensitive: str = ""     # shared sensitive_patterns category (consistent w/ buckets)
+    Sensitive: str = ""
     Error: str = ""
 
-
-# ---------------- Platform labels (labeling ONLY, not scope) ----------------
 PLATFORM_PATTERNS = [
     ("NetSuite", [r"/core/media/media\.nl\b", r"[?&]_xt=\.", r"[?&]c=\d+"]),
     ("SharePoint/OneDrive", [
@@ -130,7 +124,6 @@ PLATFORM_PATTERNS = [
     ("CivicPlus", [r"civicplus", r"civicclerk"]),
 ]
 
-
 def detect_platform(url: str) -> str:
     u = url.lower()
     for platform, patterns in PLATFORM_PATTERNS:
@@ -138,7 +131,6 @@ def detect_platform(url: str) -> str:
             if re.search(pat, u, re.IGNORECASE):
                 return platform
     return ""
-
 
 DOCUMENT_PATHS = [
     "/documents", "/forms", "/resources", "/downloads", "/policies", "/board",
@@ -151,23 +143,19 @@ FILE_EXT_RE = (r"\.(pdf|docx?|xlsx?|pptx?|csv|txt|rtf|odt|zip|bak|old|backup|swp
                r"sqlite|mdb|accdb|log|key|pem|p12|pfx|crt|cer|asc|properties|"
                r"htpasswd|git)(?:\?|#|$)")
 
-
-# ---------------- URL helpers + de-dup ----------------
 def safe_filename_from_url(url: str) -> str:
     name = os.path.basename(urlparse(url).path) or "unknown"
     name = unquote(name)
     name = re.sub(r"[^\w.\-() ]+", "_", name).strip()
     return name or "unknown"
 
-
 def guess_ext(url: str) -> str:
     parsed = urlparse(url)
     qs = parse_qs(parsed.query)
-    if "_xt" in qs:                       # NetSuite style ?_xt=.pdf
+    if "_xt" in qs:
         return qs["_xt"][0].lower().lstrip(".")
     _, ext = os.path.splitext(safe_filename_from_url(url))
     return ext.lower().lstrip(".")
-
 
 def _normalize_url(url: str) -> str:
     """Canonical form for de-dup: lowercase scheme+host, strip fragment, strip a
@@ -181,7 +169,6 @@ def _normalize_url(url: str) -> str:
         norm += f"?{p.query}"
     return norm
 
-
 def dedupe_urls(urls) -> list[str]:
     """De-duplicate by normalized form, preserving first-seen original URL."""
     seen: set[str] = set()
@@ -194,17 +181,13 @@ def dedupe_urls(urls) -> list[str]:
         out.append(u)
     return out
 
-
 def host_of(url: str) -> str:
     return urlparse(url).netloc.lower()
 
-
-# ---------------- Beefed-up text content scanner ----------------
-# Patterns aimed at metadata/secret leakage in document text.
 _email_re = re.compile(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[A-Za-z]{2,}\b")
-_winuser_re = re.compile(r"(?<![\\:/\w])([A-Za-z][A-Za-z0-9-]{1,14})\\([A-Za-z0-9_.-]{2,})\b")  # DOMAIN\user, not path frags
-_unc_re = re.compile(r"\\\\[A-Za-z0-9_.$-]+\\[A-Za-z0-9_.$\\-]+")          # \\server\share
-_winpath_re = re.compile(r"\b[A-Za-z]:\\[^\s\"'<>|]{2,}")                  # C:\path
+_winuser_re = re.compile(r"(?<![\\:/\w])([A-Za-z][A-Za-z0-9-]{1,14})\\([A-Za-z0-9_.-]{2,})\b")
+_unc_re = re.compile(r"\\\\[A-Za-z0-9_.$-]+\\[A-Za-z0-9_.$\\-]+")
+_winpath_re = re.compile(r"\b[A-Za-z]:\\[^\s\"'<>|]{2,}")
 _nixpath_re = re.compile(r"(?:/home|/Users|/srv|/var/www|/opt|/mnt|/etc|/root)/[^\s\"'<>|]{2,}")
 _ipv4_re = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
 _url_re = re.compile(r"https?://[^\s\"'<>)]+")
@@ -213,7 +196,6 @@ _priv_ip_re = re.compile(
     r"|192\.168\.\d{1,3}\.\d{1,3}"
     r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
 )
-# secret-ish tokens
 _secret_res = {
     "AWS Access Key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     "Google API Key": re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
@@ -227,7 +209,6 @@ SECRET_KEYWORDS = [
     "jdbc:", "odbc", "ldap://", "ldaps://", "saml",
 ]
 
-
 def _detect_encoding(sample: bytes) -> str:
     for enc in ("utf-8", "utf-16", "latin-1"):
         try:
@@ -236,7 +217,6 @@ def _detect_encoding(sample: bytes) -> str:
         except Exception:
             continue
     return "latin-1"
-
 
 def _summarize(items, max_samples=5):
     uniq, seen = [], set()
@@ -248,7 +228,6 @@ def _summarize(items, max_samples=5):
         if len(uniq) >= max_samples:
             break
     return len(seen), uniq
-
 
 def scan_text(content: bytes, sample_limit: int = 500_000) -> dict:
     """Scan document text for high-signal leakage: emails, AD/UNC/local paths,
@@ -262,7 +241,6 @@ def scan_text(content: bytes, sample_limit: int = 500_000) -> dict:
     text = sample.decode(enc, errors="replace")
     lower = text.lower()
 
-    # _winuser_re has two groups (domain, user); rebuild "DOMAIN\user" strings.
     ad_users = [f"{d}\\{u}" for (d, u) in _winuser_re.findall(text)]
 
     categories: list[tuple[str, list[str]]] = [
@@ -283,13 +261,11 @@ def scan_text(content: bytes, sample_limit: int = 500_000) -> dict:
             parts.append(f"{label}={count} {samples}")
             structured[label] = {"count": count, "samples": samples}
 
-    # secret token patterns (presence is high-signal; show the type, not the value)
     secret_types = [name for name, rx in _secret_res.items() if rx.search(text)]
     if secret_types:
         parts.append(f"secrets={sorted(secret_types)}")
         structured["secret_types"] = sorted(secret_types)
 
-    # secret-ish keywords
     kw_hits = sorted({kw for kw in SECRET_KEYWORDS if kw.lower() in lower})
     if kw_hits:
         parts.append(f"keywords={kw_hits}")
@@ -298,8 +274,6 @@ def scan_text(content: bytes, sample_limit: int = 500_000) -> dict:
     structured["TextFindings"] = "; ".join(parts)
     return structured
 
-
-# ---------------- Metadata extractors (consistent schema) ----------------
 def _norm_dt(dt) -> str:
     if not dt:
         return ""
@@ -307,7 +281,6 @@ def _norm_dt(dt) -> str:
         return dt.isoformat()
     except Exception:
         return str(dt)
-
 
 def extract_pdf(content: bytes) -> dict:
     if PdfReader is None:
@@ -326,7 +299,6 @@ def extract_pdf(content: bytes) -> dict:
         "Modified": md.get("/ModDate", ""),
     }
 
-
 def extract_docx(content: bytes) -> dict:
     if Document is None:
         raise RuntimeError("python-docx not installed")
@@ -340,7 +312,6 @@ def extract_docx(content: bytes) -> dict:
         "Created": _norm_dt(cp.created),
         "Modified": _norm_dt(cp.modified),
     }
-
 
 def extract_xlsx(content: bytes) -> dict:
     if openpyxl is None:
@@ -356,7 +327,6 @@ def extract_xlsx(content: bytes) -> dict:
         "Modified": _norm_dt(p.modified),
     }
 
-
 def extract_pptx(content: bytes) -> dict:
     if Presentation is None:
         raise RuntimeError("python-pptx not installed")
@@ -370,7 +340,6 @@ def extract_pptx(content: bytes) -> dict:
         "Created": _norm_dt(cp.created),
         "Modified": _norm_dt(cp.modified),
     }
-
 
 def extract_ole(content: bytes) -> dict:
     if olefile is None:
@@ -389,16 +358,12 @@ def extract_ole(content: bytes) -> dict:
         "Modified": _norm_dt(getattr(meta, "last_saved_time", None)),
     }
 
-
 METADATA_EXTRACTORS = {
     "pdf": extract_pdf, "docx": extract_docx, "xlsx": extract_xlsx,
     "pptx": extract_pptx, "doc": extract_ole, "xls": extract_ole, "ppt": extract_ole,
 }
 TEXT_TYPES = {"txt", "csv"}
 
-# Basic mode: only metadata-bearing office/PDF types (cheap — 1 SerpAPI credit each,
-# no sensitive-dork pass). Full mode adds every other extension + the ~15 sensitive
-# dorks, which is where the ~60-credit burn comes from.
 BASIC_FILE_TYPES = ["pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "csv"]
 
 CONTENT_TYPE_MAP = {
@@ -412,18 +377,11 @@ CONTENT_TYPE_MAP = {
     "text/csv": "csv", "text/plain": "txt",
 }
 
-
 def sha256_bytes(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
-
 def http_fetch(url: str, timeout, max_bytes: int, user_agent: str):
     headers = {"User-Agent": user_agent}
-    # Split timeout into (connect, read): connect SHORT (fail fast on dead hosts),
-    # read GENEROUS (patient with slow-rendering documents — some take 30s+ to
-    # start sending). With stream=True the read timeout RESETS per chunk, so an
-    # actively-progressing download never bails; only a genuine STALL trips it.
-    # Accepts either an int (legacy) or a (connect, read) tuple.
     if isinstance(timeout, (int, float)):
         to = (min(10, timeout), max(90, timeout))
     else:
@@ -446,14 +404,8 @@ def http_fetch(url: str, timeout, max_bytes: int, user_agent: str):
             buf.write(chunk)
         return buf.getvalue(), ct
 
-
-# ---------------- SerpAPI search + derived host allowlist ----------------
-# module-level counter of SerpAPI searches this run (1 search credit each)
 _serpapi_call_count = 0
 
-
-# Content-aware sensitive dorks — find exposed secrets/configs/dumps, not just
-# plain documents. Run via the SerpAPI plumbing.
 SENSITIVE_DORKS = [
     'intitle:"index of" "parent directory"',
     'filetype:env "DB_PASSWORD"',
@@ -472,7 +424,6 @@ SENSITIVE_DORKS = [
     'filetype:xml "password" | "connectionString"',
 ]
 
-
 def serp_search_sensitive(domain: str, api_key: str, sleep_s: float,
                           ledger=None) -> dict:
     """Run the sensitive-dork pass via SerpAPI. Returns {url: dork_that_found_it}.
@@ -488,9 +439,9 @@ def serp_search_sensitive(domain: str, api_key: str, sleep_s: float,
     found: dict[str, str] = {}
     for dork in SENSITIVE_DORKS:
         q = f"site:{domain} {dork}"
-        for start in range(0, 30, 10):   # targeted: fewer pages
+        for start in range(0, 30, 10):
             if _capped and ledger.would_exceed("serpapi", 1):
-                print("[fileenum] serpapi credit cap reached — stopping sensitive-dork pass")
+                print("[fileenum] serpapi credit cap reached, stopping sensitive-dork pass")
                 return found
             print(f"[+] (sensitive) {dork[:40]} offset {start}")
             params = {"engine": "google", "q": q, "api_key": api_key,
@@ -510,14 +461,13 @@ def serp_search_sensitive(domain: str, api_key: str, sleep_s: float,
                     return found
             organic = results.get("organic_results", [])
             if not organic:
-                break   # early termination on first empty page
+                break
             for r in organic:
                 link = (r.get("link") or "").strip()
                 if link and link not in found:
                     found[link] = dork
             time.sleep(sleep_s)
     return found
-
 
 def serp_search_filetype(domain: str, ext: str, api_key: str,
                          max_results: int, sleep_s: float, ledger=None) -> set[str]:
@@ -529,15 +479,13 @@ def serp_search_filetype(domain: str, ext: str, api_key: str,
     q = f"site:{domain} filetype:{ext}"
     urls: set[str] = set()
     for start in range(0, max_results, 10):
-        # honor an optional serpapi cap BEFORE spending the credit, so the cap
-        # stops the pass instead of a lump record raising after the spend.
         if _capped and ledger.would_exceed("serpapi", 1):
-            print(f"[fileenum] serpapi credit cap reached — stopping filetype:{ext}")
+            print(f"[fileenum] serpapi credit cap reached, stopping filetype:{ext}")
             break
         print(f"[+] ({ext}) SerpAPI offset {start}")
         params = {"engine": "google", "q": q, "api_key": api_key,
                   "start": start, "num": 10}
-        _serpapi_call_count += 1        # each search = 1 SerpAPI credit
+        _serpapi_call_count += 1
         results = serp_search(params)
         organic = results.get("organic_results", [])
         for r in organic:
@@ -556,7 +504,6 @@ def serp_search_filetype(domain: str, ext: str, api_key: str,
         time.sleep(sleep_s)
     return urls
 
-
 def derive_allowlist(serp_urls, apex_domains: list[str]) -> set[str]:
     """In-scope hosts = the apex domain(s) plus every host that appeared in the
     SerpAPI site:<domain> results (Google already associates these with the
@@ -568,17 +515,13 @@ def derive_allowlist(serp_urls, apex_domains: list[str]) -> set[str]:
         allow.add(host_of(u))
     return allow
 
-
 def host_in_allowlist(url: str, allowlist: set[str]) -> bool:
     host = host_of(url)
-    # exact host match, or host is a subdomain of an allowed apex
     for allowed in allowlist:
         if host == allowed or host.endswith("." + allowed):
             return True
     return False
 
-
-# ---------------- Allowlist-constrained document crawler ----------------
 def discover_document_pages(domain: str, user_agent: str, timeout: int) -> set[str]:
     """Probe common document-portal paths on the apex domain."""
     discovered = set()
@@ -593,7 +536,6 @@ def discover_document_pages(domain: str, user_agent: str, timeout: int) -> set[s
             pass
     return discovered
 
-
 def _extract_file_links(html: str, base_url: str) -> set[str]:
     urls = set()
     if BeautifulSoup is not None:
@@ -605,11 +547,9 @@ def _extract_file_links(html: str, base_url: str) -> set[str]:
             absolute = urljoin(base_url, link)
             if re.search(FILE_EXT_RE, absolute, re.I):
                 urls.add(absolute)
-    # raw/JSON regex pass (catches escaped and script-embedded links)
     for m in re.finditer(r'https?://[^"\'<>\s]+?\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|zip)(?:\?[^"\'<>\s]*)?', html, re.I):
         urls.add(m.group(0))
     return urls
-
 
 def crawl_document_tree(start_pages, allowlist: set[str], user_agent: str,
                         timeout: int, out_of_scope: set[str],
@@ -625,7 +565,6 @@ def crawl_document_tree(start_pages, allowlist: set[str], user_agent: str,
         if page in visited or depth > max_depth:
             continue
         visited.add(page)
-        # never crawl a page outside the allowlist
         if not host_in_allowlist(page, allowlist):
             out_of_scope.add(page)
             continue
@@ -641,7 +580,6 @@ def crawl_document_tree(start_pages, allowlist: set[str], user_agent: str,
                     found.add(furl)
                 else:
                     out_of_scope.add(furl)
-            # enqueue same-host document subfolders
             if BeautifulSoup is not None:
                 soup = BeautifulSoup(html, "html.parser")
                 for a in soup.find_all("a"):
@@ -659,13 +597,10 @@ def crawl_document_tree(start_pages, allowlist: set[str], user_agent: str,
             print(f"[-] crawl failed {page}: {e}")
     return found
 
-
-# ---------------- Cleaned vs raw CSV ----------------
 CLEANED_COLUMNS = ["URL", "FileName", "FileType", "Platform", "Author",
                    "Creator", "CreatorTool", "Producer", "LastModifiedBy",
                    "Company", "Software", "Template", "Created", "Modified"]
 RAW_COLUMNS = CLEANED_COLUMNS + ["SHA256", "TextFindings", "Error"]
-
 
 def _run_exiftool_batch(files_dir, rows) -> None:
     """Run exiftool ONCE over the whole saved-files folder and merge the results
@@ -673,7 +608,7 @@ def _run_exiftool_batch(files_dir, rows) -> None:
 
     exiftool natively takes a directory and processes every file in one call, so
     this is a single subprocess, not one-per-file. It fills fields the native
-    pypdf/docx/xlsx extractors miss — GPS*, Manager, Software, DocumentID — and
+    pypdf/docx/xlsx extractors miss, GPS*, Manager, Software, DocumentID, and
     covers file types that have no native extractor at all. Writes a human-
     readable metadata.txt into the folder (and sensitive/ gets its own). If
     exiftool isn't installed, this no-ops.
@@ -689,17 +624,15 @@ def _run_exiftool_batch(files_dir, rows) -> None:
     if not files_dir.is_dir():
         return
     if _sh.which("exiftool") is None:
-        print("[fileenum] exiftool not installed — skipping metadata augment "
+        print("[fileenum] exiftool not installed, skipping metadata augment "
               "(install libimage-exiftool-perl for GPS/Manager/Software fields)")
         return
 
-    # map LocalPath -> row for merge-back
     by_path = {}
     for r in rows:
         if getattr(r, "LocalPath", ""):
             by_path[str(_P(r.LocalPath).resolve())] = r
 
-    # one batch call, JSON output, recursive over the folder
     fields = ["-Author", "-Creator", "-CreatorTool", "-Producer", "-Title",
               "-Template", "-LastModifiedBy", "-Company", "-Manager", "-Software",
               "-DocumentID", "-InstanceID", "-CreateDate", "-ModifyDate",
@@ -717,7 +650,6 @@ def _run_exiftool_batch(files_dir, rows) -> None:
     except ValueError:
         return
 
-    # merge exiftool fields into rows (fill blanks + add GPS/Manager/Software)
     _map = {"Author": "Author", "Creator": "Creator", "CreatorTool": "CreatorTool",
             "Producer": "Producer", "LastModifiedBy": "LastModifiedBy",
             "Company": "Company", "Software": "Software", "Template": "Template",
@@ -731,8 +663,6 @@ def _run_exiftool_batch(files_dir, rows) -> None:
             val = m.get(ex_key)
             if val and hasattr(row, row_attr) and not getattr(row, row_attr):
                 setattr(row, row_attr, str(val))
-        # GPS + Manager + Software are extra intel — fold into TextFindings so
-        # they surface without needing new columns.
         extras = []
         for k in ("GPSPosition", "GPSLatitude", "GPSLongitude", "Manager",
                   "Software", "DocumentID"):
@@ -742,7 +672,6 @@ def _run_exiftool_batch(files_dir, rows) -> None:
             cur = getattr(row, "TextFindings", "")
             row.TextFindings = (cur + " | " if cur else "") + "; ".join(extras)
 
-    # write a clean, human-readable metadata.txt per folder
     def _write_meta_txt(folder):
         folder = _P(folder)
         if not folder.is_dir():
@@ -769,7 +698,6 @@ def _run_exiftool_batch(files_dir, rows) -> None:
     _write_meta_txt(files_dir / "sensitive")
     print(f"[fileenum] exiftool: metadata written for {len(meta_list)} file(s)")
 
-
 def process_files(domain: str, outdir, api_key: str, types: list[str],
                   apex_domains: list[str], max_results: int = 700,
                   sleep_s: float = 1.0, timeout: int = 20,
@@ -779,22 +707,17 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
                   sensitive_dorks: bool = True):
     from pathlib import Path
     global _serpapi_call_count
-    _serpapi_start = _serpapi_call_count   # snapshot to compute this-run delta
+    _serpapi_start = _serpapi_call_count
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     safe = domain.replace("/", "_")
-    # Downloaded files are saved here so they're engagement artifacts
-    # AND exiftool can batch the whole folder at the end. Sensitive -> subfolder.
     files_dir = outdir / f"fileenum_{safe}_files"
 
-    # 1) SerpAPI search per filetype
     serp_urls: set[str] = set()
     for ext in types:
         serp_urls |= serp_search_filetype(domain, ext, api_key, max_results, sleep_s,
                                            ledger=ledger)
 
-    # 1b) sensitive-dork pass (content-aware: exposed secrets/configs/dumps).
-    #     Records url -> dork so the report can flag WHY each was sensitive.
     sensitive_map: dict = {}
     if sensitive_dorks:
         try:
@@ -803,21 +726,13 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
             if sensitive_map:
                 print(f"[FileEnum] sensitive-dork pass: {len(sensitive_map)} "
                       f"flagged URL(s) (will be scope-filtered before use)")
-                # NOTE: intentionally NOT merged into serp_urls here — that would
-                # poison the allowlist derived below. They're filtered in step 2.
         except Exception as e:  # noqa: BLE001
             print(f"[FileEnum] sensitive-dork pass error (continuing): {e}")
 
-    # 2) derive the scope allowlist FIRST, from the trusted site:<domain> filetype
-    #    results + apex domains ONLY. Do NOT derive it from the sensitive-dork
-    #    results — Google often returns global "related" pages for dorks like
     #    filetype:config "password" (Wikipedia, LastPass, passwords.google.com),
-    #    and folding those into the allowlist would let them whitelist THEMSELVES.
     allowlist = derive_allowlist(serp_urls, apex_domains)
     print(f"[i] derived allowlist ({len(allowlist)} hosts): {sorted(allowlist)}")
 
-    # NOW bring in the sensitive-dork hits — but only ones whose host is already
-    # in the clean allowlist. Off-scope dork noise is logged, never trusted.
     out_of_scope: set[str] = set()
     if sensitive_map:
         for u in sensitive_map:
@@ -829,27 +744,19 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
     all_urls = set(u for u in serp_urls if host_in_allowlist(u, allowlist))
     out_of_scope |= (serp_urls - all_urls)
 
-    # 3) optional document-portal crawl, constrained to the allowlist
     if use_crawler:
         pages = discover_document_pages(domain, user_agent, timeout)
         all_urls |= crawl_document_tree(pages, allowlist, user_agent, timeout,
                                         out_of_scope)
 
-    # 4) de-dup before any download
     ordered = dedupe_urls(sorted(all_urls))
     print(f"[i] {len(ordered)} unique in-scope file URLs after dedupe")
 
-    # log out-of-scope URLs for review (never fetched)
     if out_of_scope:
         (outdir / f"fileenum_{safe}.out_of_scope.txt").write_text(
             "\n".join(sorted(out_of_scope)) + "\n")
         print(f"[i] {len(out_of_scope)} out-of-allowlist URLs logged for review")
 
-    # 5) fetch + extract, with DEFERRED retry: a failed download goes into a
-    #    retry_later list instead of retrying immediately. We grab all the easy
-    #    wins first, then run the retry_later list AFTER the main pass — giving a
-    #    busy/slow server recovery time (immediate retry would just hit the same
-    #    busy server), and one stubborn slow file never stalls the whole queue.
     rows: list[FileRow] = []
     retry_later: list[str] = []
 
@@ -857,8 +764,6 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
         ext = guess_ext(url) or "unknown"
         row = FileRow(URL=url, FileName=safe_filename_from_url(url),
                       FileType=ext, Platform=detect_platform(url))
-        # Consistent sensitive-flagging via the SHARED sensitive_patterns library
-        # (same brain buckets.py uses), plus any sensitive-dork that surfaced it.
         try:
             from . import sensitive_patterns as _sp
             cat = _sp.categorize(row.FileName, url)
@@ -877,15 +782,10 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
                 ext = CONTENT_TYPE_MAP[ct]
                 row.FileType = ext
             row.SHA256 = sha256_bytes(content)
-            # Save the downloaded file to disk: the file itself is an
-            # engagement artifact, AND it lets us run exiftool over the whole
-            # folder at the end (one batch call). Sensitive files -> sensitive/
-            # subfolder. Guarded so a save failure never loses the row.
             try:
                 dest_dir = files_dir / "sensitive" if row.Sensitive else files_dir
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 fname = row.FileName or f"file_{row.SHA256[:12]}.{ext}"
-                # de-dupe on-disk name collisions
                 dest = dest_dir / fname
                 n = 1
                 while dest.exists():
@@ -909,9 +809,6 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
             row.Error = str(e)
         return row
 
-    # what counts as a "transient" error worth deferring (server was busy/slow,
-    # may succeed after recovery time) vs. a permanent failure. Beyond timeouts:
-    # 503 (overloaded), 429 (rate-limited), and dropped/reset connections.
     def _is_transient(err: str) -> bool:
         e = (err or "").lower()
         return any(s in e for s in (
@@ -919,18 +816,15 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
             "connection aborted", "connectionreset", "temporarily",
             "too many requests", "read timed out"))
 
-    # main pass
     for idx, url in enumerate(ordered, 1):
         print(f"[+] ({idx}/{len(ordered)}) {url}")
         row = _fetch_one(url)
         if row.Error and _is_transient(row.Error):
-            # transient/slow — defer, don't give up yet
             retry_later.append(url)
             print(f"    deferred (will retry after main pass): {row.Error}")
         else:
             rows.append(row)
 
-    # deferred retry passes (cap 2) — after time has passed, busy servers recover
     for rpass in range(1, 3):
         if not retry_later:
             break
@@ -941,22 +835,16 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
             print(f"[retry {rpass}] {url}")
             row = _fetch_one(url)
             if row.Error and _is_transient(row.Error) and rpass < 2:
-                still_failing.append(url)   # one more chance next pass
+                still_failing.append(url)
             else:
-                rows.append(row)   # success OR final failure (logged with reason)
+                rows.append(row)
         retry_later = still_failing
 
-    # exiftool batch pass over the saved-files folder: one call does
-    # the whole directory. Fills metadata the native extractors miss (GPS,
-    # Manager, Software, DocumentID) + covers file types without a native
-    # extractor. Writes metadata.txt into the folder (and sensitive/ its own).
-    # Merges key fields back into the rows by LocalPath. exiftool absent = skipped.
     try:
         _run_exiftool_batch(files_dir, rows)
     except Exception as e:  # noqa: BLE001
         print(f"[fileenum] exiftool pass skipped: {e}")
 
-    # 6) write raw + cleaned CSVs
     raw_csv = outdir / f"fileenum_{safe}.raw.csv"
     clean_csv = outdir / f"fileenum_{safe}.clean.csv"
     with open(raw_csv, "w", newline="", encoding="utf-8") as f:
@@ -971,9 +859,6 @@ def process_files(domain: str, outdir, api_key: str, types: list[str],
             w.writerow({k: getattr(r, k) for k in CLEANED_COLUMNS})
 
     print(f"[\u2713] raw: {raw_csv}  |  cleaned: {clean_csv}")
-    # record SerpAPI usage. When a cap is set the spend was already recorded
-    # per-page inside the serp_search_* passes (so the cap could stop mid-spend);
-    # record the lump here ONLY in the uncapped case, to avoid double-counting.
     if ledger is not None and ledger.caps.get("serpapi") is None:
         used = _serpapi_call_count - _serpapi_start
         if used > 0:

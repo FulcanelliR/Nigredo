@@ -1,4 +1,4 @@
-# nigredo — data flow
+# nigredo, data flow
 
 How data moves through the tool: the two engines, the scope firewall between them,
 the on-disk artifacts that hand state from stage to stage, and how it all lands in
@@ -11,22 +11,22 @@ redirect-confirmation work).
 
 nigredo has **two independent engines** with a hard scope boundary between them:
 
-- **Recon engine** — `ReconOrchestrator` (`recon_orchestrator.py`). Loops over the
+- **Recon engine**: `ReconOrchestrator` (`recon_orchestrator.py`). Loops over the
   **operator-entered domains** (the "Client domain(s)" preflight prompt →
   `domains.txt`). Runs passive/OSINT recon. **Never fuzzes.**
-- **Scan engine** — `Pipeline` (`pipeline.py`). Driven **exclusively by
+- **Scan engine**: `Pipeline` (`pipeline.py`). Driven **exclusively by
   `targets.txt`** (the IPs/hostnames the operator put in scope during `init`).
   Runs port scan, web probing, fuzzing, TLS/SSH checks, and vuln enrichment.
 
 **The firewall (the rule):** domains typed at preflight are **recon input only**.
 They are never resolved to an IP or handed to the scan/fuzz side. The scan engine is
-constructed with `correlate_domains=[]` — it does not receive the recon domains as
+constructed with `correlate_domains=[]`, it does not receive the recon domains as
 scan input. Division is by **source** (typed-at-preflight vs. targets.txt), *not* by
 IP-vs-hostname: a hostname deliberately placed in `targets.txt` is scanned normally.
 
 **The one deliberate crossing:** if a **target IP** (from targets.txt) is probed and
 it **301/302-redirects to one of the operator-entered recon domains**, that FQDN is
-the same target's declared front door — so it *is* scanned and promoted into the
+the same target's declared front door, so it *is* scanned and promoted into the
 fair-game set. The recon-domain list is passed to the scan engine only as a
 **read-only confirmation key** (`recon_domains_ref`) for exactly this test; it is
 never fed to any tool. Off-site redirects (SSO/IdP/CDN) are still excluded.
@@ -48,7 +48,7 @@ flowchart TD
       R4["buckets / cloud_enum / partyon(DeHashed)"]
     end
 
-    subgraph SCAN["SCAN ENGINE (Pipeline) — targets.txt only"]
+    subgraph SCAN["SCAN ENGINE (Pipeline), targets.txt only"]
       S1["nmap → classify → probe"]
       S2["emit_target_files → web_urls.txt"]
       S3["httpx / katana / gau  (gau = targets.txt hostnames)"]
@@ -174,6 +174,6 @@ tabs (Subdomains, Files, Emails, FunnelWeb, PartyOn (DeHashed), etc.).
 
 **Fuzzers/scanners only ever touch hosts whose provenance is `targets.txt`** (plus
 CONFIRMED fqdn pairs and the narrow redirect-to-own-recon-domain crossing). A domain
-typed at preflight never becomes a scanned IP on its own — it drives recon, and the
+typed at preflight never becomes a scanned IP on its own, it drives recon, and the
 report, and nothing on the fuzz side unless a legitimately-scanned target points at
 it.

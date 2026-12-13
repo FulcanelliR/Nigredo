@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-secret_scan.py — Regex-based secret detection for harvested JavaScript.
+secret_scan.py, Regex-based secret detection for harvested JavaScript.
 
 Phase B (Wave 1) of the FunnelWeb upgrade. Runs against the .js files saved by
 js_harvest.py and finds API keys, tokens, and credentials using patterns
 borrowed from Gitleaks' default ruleset and SecretFinder, with the false-positive
 controls that make Gitleaks accurate:
 
-  - keywords : cheap pre-filter — skip the expensive regex unless a keyword is
+  - keywords : cheap pre-filter, skip the expensive regex unless a keyword is
                present in the file (Gitleaks' performance pattern)
   - entropy  : reject matches that aren't random enough (kills FPs on matches
                that fit the shape but are obviously not secrets)
@@ -20,7 +20,7 @@ Each finding captures the SOURCE LOCATION: which JS file, and a context snippet
 around the match (SecretFinder's getContext idea) so it can be found again.
 
 This is the tool's OWN detection pass; it runs independently of jsluice. Both
-feed the report (two-tool cross-check). Values are reported UNMASKED — this is
+feed the report (two-tool cross-check). Values are reported UNMASKED, this is
 the internal scan report, not the client deliverable.
 """
 from __future__ import annotations
@@ -36,12 +36,9 @@ try:
 except ImportError:
     _HAS_BEAUTIFY = False
 
-
-# ---- confidence tiers ----
-HIGH = "high"      # specific, low-FP format -> eligible for safe validation
+HIGH = "high"
 MEDIUM = "medium"
-LOW = "low"        # generic/loose -> informational only
-
+LOW = "low"
 
 @dataclass
 class SecretRule:
@@ -50,7 +47,7 @@ class SecretRule:
     keywords: tuple = ()
     entropy: float = 0.0
     confidence: str = MEDIUM
-    secret_group: int = 0          # which capture group holds the secret (0=whole)
+    secret_group: int = 0
     description: str = ""
     _compiled: "re.Pattern" = field(default=None, repr=False)
 
@@ -59,12 +56,7 @@ class SecretRule:
             self._compiled = re.compile(self.regex)
         return self._compiled
 
-
-# ---- the rule set: high-value subset of Gitleaks defaults + SecretFinder ----
-# Confidence HIGH = distinctive prefix/shape, very low FP. MEDIUM = contextual.
-# LOW = generic catch-all (informational). Extend freely from the full toml.
 RULES: list[SecretRule] = [
-    # ---- cloud / infra (HIGH) ----
     SecretRule("aws-access-key", r"\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b",
                ("akia", "asia", "abia", "acca", "a3t"), 3.0, HIGH,
                description="AWS Access Key ID"),
@@ -78,7 +70,6 @@ RULES: list[SecretRule] = [
     SecretRule("azure-ad-secret",
                r"(?:^|[\\'\"\s>=:(,)])([a-zA-Z0-9_~.]{3}\dQ~[a-zA-Z0-9_~.-]{31,34})(?:$|[\\'\"\s<),])",
                ("q~",), 3.0, HIGH, secret_group=1, description="Azure AD Client Secret"),
-    # ---- source / CI (HIGH) ----
     SecretRule("github-pat", r"\b(ghp_[0-9a-zA-Z]{36})\b",
                ("ghp_",), 3.0, HIGH, description="GitHub Personal Access Token"),
     SecretRule("github-oauth", r"\b(gho_[0-9a-zA-Z]{36})\b",
@@ -91,13 +82,11 @@ RULES: list[SecretRule] = [
                ("glpat-",), 3.0, HIGH, description="GitLab PAT"),
     SecretRule("npm-token", r"\b(npm_[a-z0-9]{36})\b",
                ("npm_",), 2.0, HIGH, description="npm Access Token"),
-    # ---- payments (HIGH) ----
     SecretRule("stripe-key", r"\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})\b",
                ("sk_test", "sk_live", "sk_prod", "rk_test", "rk_live", "rk_prod"),
                2.0, HIGH, description="Stripe Access Token"),
     SecretRule("square-token", r"\b((?:EAAA|sq0atp-)[\w-]{22,60})\b",
                ("sq0atp-", "eaaa"), 2.0, HIGH, description="Square Access Token"),
-    # ---- comms / services (HIGH) ----
     SecretRule("slack-bot-token", r"\b(xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*)\b",
                ("xoxb",), 3.0, HIGH, description="Slack Bot Token"),
     SecretRule("slack-user-token", r"(xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34})",
@@ -116,18 +105,15 @@ RULES: list[SecretRule] = [
                description="Shopify Access Token"),
     SecretRule("heroku-key-v2", r"\b(HRKU-AA[0-9a-zA-Z_-]{58})\b",
                ("hrku-aa",), 4.0, HIGH, description="Heroku API Key"),
-    # ---- tokens / generic-but-distinctive (HIGH/MEDIUM) ----
     SecretRule("jwt", r"\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9\/\\_-]{17,}\.(?:[a-zA-Z0-9\/\\_-]{10,}={0,2})?)",
                ("ey",), 3.0, MEDIUM, description="JSON Web Token"),
     SecretRule("google-oauth", r"(ya29\.[0-9A-Za-z\-_]+)",
                ("ya29.",), 3.0, HIGH, description="Google OAuth Access Token"),
     SecretRule("facebook-token", r"\b(EAA[MC][a-zA-Z0-9]{100,})\b",
                ("eaam", "eaac"), 4.0, HIGH, description="Facebook Access Token"),
-    # ---- private keys (HIGH) ----
     SecretRule("private-key",
                r"(-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)",
                ("-----begin",), 0, HIGH, description="Private Key block"),
-    # ---- generic catch-all (LOW — informational, high FP without entropy) ----
     SecretRule("generic-api-key",
                r"""(?i)(?:access|auth|api[_.-]?key|secret|token|password|passwd|credential)(?:[ \t\w.-]{0,20})['"\s:=]{1,4}['"]?([\w.=\-]{16,80})['"]?""",
                ("access", "auth", "api", "key", "secret", "token", "password",
@@ -135,15 +121,12 @@ RULES: list[SecretRule] = [
                3.5, LOW, secret_group=1, description="Generic API Key / credential"),
 ]
 
-# ---- allowlist: known-benign values to never report ----
 ALLOWLIST_EXACT = {
-    "AKIAIOSFODNN7EXAMPLE",                       # AWS docs example
-    "AIzaSyabcdefghijklmnopqrstuvwxyz1234567",    # gitleaks example
+    "AKIAIOSFODNN7EXAMPLE",
+    "AIzaSyabcdefghijklmnopqrstuvwxyz1234567",
 }
 ALLOWLIST_SUBSTRINGS = ("example", "test", "sample", "dummy", "placeholder",
                         "xxxxxx", "000000", "your_", "changeme")
-# generic-rule stopwords (subset of Gitleaks' list — common words that ride the
-# generic pattern). Lowercased compare.
 STOPWORDS = {
     "true", "false", "null", "undefined", "function", "return", "object",
     "string", "number", "boolean", "default", "content", "property", "element",
@@ -151,7 +134,6 @@ STOPWORDS = {
     "transition", "translate", "container", "identifier", "development",
     "production", "application", "environment", "configuration",
 }
-
 
 def _shannon_entropy(s: str) -> float:
     if not s:
@@ -162,7 +144,6 @@ def _shannon_entropy(s: str) -> float:
     n = len(s)
     return -sum((c / n) * math.log2(c / n) for c in counts.values())
 
-
 def _is_allowlisted(value: str) -> bool:
     if value in ALLOWLIST_EXACT:
         return True
@@ -172,7 +153,6 @@ def _is_allowlisted(value: str) -> bool:
     if low in STOPWORDS:
         return True
     return False
-
 
 @dataclass
 class SecretFinding:
@@ -191,19 +171,16 @@ class SecretFinding:
                 f"(entropy={self.entropy:.1f}) | context: {self.context}")
         return ["Secret", self.secret, "", self.filename, note]
 
-
 def _context(text: str, start: int, end: int, width: int = 60) -> str:
     a = max(0, start - width)
     b = min(len(text), end + width)
     snippet = text[a:b].replace("\n", " ").replace("\r", " ")
     return snippet.strip()
 
-
 def scan_text(text: str, filename: str = "") -> list[SecretFinding]:
     """Scan a blob of JS/text for secrets. Returns findings (deduped by value)."""
     if not text:
         return []
-    # beautify minified JS so matches and context are readable (size-guarded)
     scan_src = text
     if _HAS_BEAUTIFY and len(text) < 2_000_000:
         try:
@@ -215,7 +192,6 @@ def scan_text(text: str, filename: str = "") -> list[SecretFinding]:
     findings: list[SecretFinding] = []
     seen: set[str] = set()
     for rule in RULES:
-        # keyword pre-filter (skip expensive regex if no keyword present)
         if rule.keywords and not any(k in low for k in rule.keywords):
             continue
         pat = rule.compile()
@@ -227,7 +203,7 @@ def scan_text(text: str, filename: str = "") -> list[SecretFinding]:
                 continue
             ent = _shannon_entropy(value)
             if rule.entropy and ent < rule.entropy:
-                continue          # not random enough — likely FP
+                continue
             seen.add(value)
             findings.append(SecretFinding(
                 rule_id=rule.id, description=rule.description, secret=value,
@@ -235,7 +211,6 @@ def scan_text(text: str, filename: str = "") -> list[SecretFinding]:
                 context=_context(scan_src, m.start(), m.end()), entropy=ent,
             ))
     return findings
-
 
 def scan_file(path) -> list[SecretFinding]:
     p = Path(path)
@@ -245,11 +220,10 @@ def scan_file(path) -> list[SecretFinding]:
         return []
     return scan_text(text, filename=str(p))
 
-
 def scan_folder(js_dir) -> list[SecretFinding]:
     """Scan every JS file in a folder tree. Returns all findings.
 
-    Recurses (rglob) and includes .mjs, not just top-level .js — js_harvest saves
+    Recurses (rglob) and includes .mjs, not just top-level .js, js_harvest saves
     .mjs files and can nest them, so a non-recursive *.js glob missed some of the
     harvested JS and never secret-scanned it."""
     js_dir = Path(js_dir)

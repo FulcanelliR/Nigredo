@@ -1,21 +1,21 @@
-"""iis_recon.py — IIS-focused recon enrichment (runs alongside the sns tilde check).
+"""iis_recon.py, IIS-focused recon enrichment (runs alongside the sns tilde check).
 
 When a web host fingerprints as Microsoft-IIS, IIS has a wide, consistently
 under-tested attack surface. This module automates the *recon/enumeration*
 pieces of that surface (the safe, information-gathering steps) and records
 high-value MANUAL follow-ups for the operator. It does NOT automate exploitation
 (web.config RCE, ViewState deserialization, NTFS auth bypass, file-upload tricks,
-HPP/WAF bypass) — those are hands-on-keyboard actions, out of scope for automated
+HPP/WAF bypass), those are hands-on-keyboard actions, out of scope for automated
 recon, and some could damage the target.
 
 Automated here (all low-impact recon):
-  1. Internal IP disclosure  — an HTTP/1.0 request often makes IIS/Exchange leak
+  1. Internal IP disclosure , an HTTP/1.0 request often makes IIS/Exchange leak
      an internal IP + hostname in the Location / X-FEServer headers. One request.
-  2. Shortname enumeration   — if a host is tilde-vulnerable, run shortscan
+  2. Shortname enumeration  , if a host is tilde-vulnerable, run shortscan
      (bitquark) to actually extract 8.3 short names (richer than a Y/N check).
-  3. IIS high-value paths     — probe a small, curated list of IIS/.NET debug &
-     config endpoints (trace.axd, elmah.axd, web.config.bak, ...) — high signal.
-  4. IIS nuclei tags          — recorded as a recommended targeted nuclei run.
+  3. IIS high-value paths    , probe a small, curated list of IIS/.NET debug &
+     config endpoints (trace.axd, elmah.axd, web.config.bak, ...), high signal.
+  4. IIS nuclei tags         , recorded as a recommended targeted nuclei run.
 
 Reference methodology: mll.sh "humiliating iis servers for fun and jail time".
 """
@@ -26,9 +26,6 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# curated high-value IIS/.NET endpoints (small + high-signal; article's list).
-# trace.axd / elmah.axd are debug viewers that leak requests/creds when left on;
-# web.config[.bak/.old/...] and appsettings*.json carry secrets/machine keys.
 IIS_HIGH_VALUE_PATHS = [
     "/web.config", "/web.config.bak", "/web.config.old", "/web.config.txt",
     "/global.asax", "/trace.axd", "/elmah.axd", "/connectionstrings.config",
@@ -38,7 +35,6 @@ IIS_HIGH_VALUE_PATHS = [
     "/_vti_pvt/service.cnf", "/aspnet_client/",
 ]
 
-# high-value manual follow-ups recorded (NOT automated) when IIS is confirmed
 IIS_MANUAL_FOLLOWUPS = [
     "web.config read (path traversal / backup / shortname) -> machine keys -> "
     "ViewState RCE via ysoserial.net",
@@ -50,9 +46,7 @@ IIS_MANUAL_FOLLOWUPS = [
     "HTTPAPI 2.0 404 = vhost-bound; brute Host header (ffuf -H 'Host: FUZZ')",
 ]
 
-# IIS-specific nuclei tag set from the article
 IIS_NUCLEI_TAGS = "microsoft,windows,asp,aspx,iis,azure,config,exposure"
-
 
 def is_iis(server_header: str = "", tech: str = "") -> bool:
     """Does this host look like IIS from its Server header / detected tech?"""
@@ -60,14 +54,13 @@ def is_iis(server_header: str = "", tech: str = "") -> bool:
     return ("microsoft-iis" in blob or "iis/" in blob
             or "asp.net" in blob or "x-powered-by: asp.net" in blob)
 
-
 @dataclass
 class IISFinding:
     url: str = ""
-    internal_ip: str = ""            # leaked internal IP (HTTP/1.0 disclosure)
-    fe_server: str = ""              # X-FEServer internal hostname
-    shortnames: list = field(default_factory=list)   # 8.3 names from shortscan
-    exposed_paths: list = field(default_factory=list)  # high-value paths that responded
+    internal_ip: str = ""
+    fe_server: str = ""
+    shortnames: list = field(default_factory=list)
+    exposed_paths: list = field(default_factory=list)
     tilde_vulnerable: bool = False
 
     def rows(self) -> list:
@@ -80,7 +73,6 @@ class IISFinding:
         for p in self.exposed_paths:
             out.append(["IIS Exposed Path", self.url, p])
         return out
-
 
 def check_internal_ip_disclosure(url: str, command_log: Path, proxy: str = "",
                                  timeout: int = 10, dry_run: bool = False) -> tuple[str, str]:
@@ -103,7 +95,6 @@ def check_internal_ip_disclosure(url: str, command_log: Path, proxy: str = "",
             if low.startswith("location:"):
                 loc = line.split(":", 1)[1].strip()
                 import re
-                # private-range IP in the redirect target
                 m = re.search(r"(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\."
                               r"\d+\.\d+", loc)
                 if m:
@@ -114,10 +105,9 @@ def check_internal_ip_disclosure(url: str, command_log: Path, proxy: str = "",
         pass
     return (internal_ip, fe_server)
 
-
 def run_shortscan(url: str, outdir: Path, command_log: Path, proxy: str = "",
                   dry_run: bool = False) -> list[str]:
-    """If shortscan (bitquark) is present, extract 8.3 short names — richer than
+    """If shortscan (bitquark) is present, extract 8.3 short names, richer than
     a Y/N tilde check. `-F` full-url fuzz, `-p 1` patience. Returns shortnames."""
     if shutil.which("shortscan") is None:
         return []
@@ -136,18 +126,16 @@ def run_shortscan(url: str, outdir: Path, command_log: Path, proxy: str = "",
         out_txt.write_text((res.stdout or "") + (res.stderr or ""))
         for line in (res.stdout or "").splitlines():
             s = line.strip()
-            # shortscan prints "File: WEB~1.CON" / "Dir:  ADMIN~1"
             if s.startswith("File:") or s.startswith("Dir:"):
                 names.append(s.split(":", 1)[1].strip())
     except (subprocess.TimeoutExpired, OSError):
         pass
     return names
 
-
 def check_high_value_paths(url: str, command_log: Path, proxy: str = "",
                           timeout: int = 8, dry_run: bool = False) -> list[str]:
     """Probe the curated IIS/.NET high-value endpoints. Records paths that return
-    a non-404 (200/301/302/403 — 403 still means 'exists but blocked'). Uses a
+    a non-404 (200/301/302/403, 403 still means 'exists but blocked'). Uses a
     bodyless GET (body discarded via -o /dev/null): the highest-value entries
     (/trace.axd, /elmah.axd) are ASP.NET HttpHandlers that often answer HEAD with
     404/405 but serve 200 on GET, so HEAD produced false negatives on exactly the
@@ -176,7 +164,6 @@ def check_high_value_paths(url: str, command_log: Path, proxy: str = "",
                       f"({len(exposed)} responded)\n")
     return exposed
 
-
 def process(url: str, outdir: Path, command_log: Path, tilde_vulnerable: bool = False,
             server_header: str = "", tech: str = "", proxy: str = "",
             dry_run: bool = False) -> IISFinding | None:
@@ -184,15 +171,14 @@ def process(url: str, outdir: Path, command_log: Path, tilde_vulnerable: bool = 
     IISFinding (or None if not IIS). Records manual follow-ups to the notes."""
     if not is_iis(server_header, tech):
         return None
-    print(f"[iis] {url}: IIS detected — running recon suite")
+    print(f"[iis] {url}: IIS detected, running recon suite")
     finding = IISFinding(url=url, tilde_vulnerable=tilde_vulnerable)
 
     ip, fe = check_internal_ip_disclosure(url, command_log, proxy=proxy, dry_run=dry_run)
     finding.internal_ip, finding.fe_server = ip, fe
     if ip or fe:
-        print(f"[iis] {url}: internal disclosure — IP:{ip or '-'} FEServer:{fe or '-'}")
+        print(f"[iis] {url}: internal disclosure, IP:{ip or '-'} FEServer:{fe or '-'}")
 
-    # shortname extraction if tilde-vulnerable (else skip the heavier scan)
     if tilde_vulnerable:
         finding.shortnames = run_shortscan(url, outdir, command_log, proxy=proxy,
                                           dry_run=dry_run)

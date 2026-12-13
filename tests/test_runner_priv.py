@@ -14,16 +14,11 @@ from prima_materia.config import Config
 from prima_materia.runner import (PhaseRunner, PrivilegeError, _needs_privileged,
                                   require_raw_privilege)
 
-
 def test_needs_privileged_unit():
-    # raw-socket / packet-crafting scans need it
     for flag in ["-sS", "-sA", "-sF", "-sN", "-sX", "-sU", "-O"]:
         assert _needs_privileged([flag, "-Pn", "1.2.3.4"]), flag
-    # a plain connect scan does not
     assert not _needs_privileged(["-sT", "-sV", "-sC", "-p", "80", "1.2.3.4"])
-    # nothing scan-typed at all -> no privileged flag
     assert not _needs_privileged(["-Pn", "1.2.3.4"])
-
 
 def _cmdlog(fn) -> str:
     with tempfile.TemporaryDirectory() as d:
@@ -31,25 +26,20 @@ def _cmdlog(fn) -> str:
         fn(runner)
         return (Path(d) / "commands.log").read_text()
 
-
 def test_syn_sweep_gets_privileged():
     log = _cmdlog(lambda r: r.sweep(["192.0.2.1"]))
     assert "-sS" in log
     assert "--privileged" in log
 
-
 def test_connect_deep_has_no_privileged():
-    # deep scan defaults to -sT (connect) -> must NOT be forced privileged
     log = _cmdlog(lambda r: r.deep("192.0.2.1", "80"))
     assert "-sT" in log
     assert "--privileged" not in log
-
 
 def test_stealth_sweep_gets_privileged():
     log = _cmdlog(lambda r: r.fin_sweep(["192.0.2.1"]))
     assert "-sF" in log
     assert "--privileged" in log
-
 
 def _preflight(euid, cap, *, dry_run=False):
     """Run require_raw_privilege with os.geteuid and nmap_has_raw_cap faked.
@@ -73,22 +63,17 @@ def _preflight(euid, cap, *, dry_run=False):
         elif hasattr(os, "geteuid"):
             del os.geteuid
 
-
 def test_preflight_dry_run_never_blocks():
-    _preflight(1000, False, dry_run=True)      # would block, but dry-run exempt
-
+    _preflight(1000, False, dry_run=True)
 
 def test_preflight_root_passes():
-    _preflight(0, False)                        # root: capability moot
-
+    _preflight(0, False)
 
 def test_preflight_no_geteuid_passes():
-    _preflight(None, False)                     # non-Linux: nothing to check
-
+    _preflight(None, False)
 
 def test_preflight_cap_present_passes():
-    _preflight(1000, True)                      # non-root, has cap_net_raw
-
+    _preflight(1000, True)
 
 def test_preflight_cap_missing_raises():
     try:
@@ -98,16 +83,13 @@ def test_preflight_cap_missing_raises():
     else:
         raise AssertionError("expected PrivilegeError when cap is missing")
 
-
 def test_preflight_cap_unverifiable_raises():
-    # getcap absent (None) must also hard-stop — unverified setup, don't scan
     try:
         _preflight(1000, None)
     except PrivilegeError:
         pass
     else:
         raise AssertionError("expected PrivilegeError when cap can't be verified")
-
 
 if __name__ == "__main__":
     for name in [n for n in dir() if n.startswith("test_")]:

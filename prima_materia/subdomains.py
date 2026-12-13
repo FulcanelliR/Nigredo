@@ -7,7 +7,7 @@ Pipeline, run as a single shell command exactly as the operator specified:
 
 - subfinder: passive subdomain discovery from its API sources (no brute force).
 - shuffledns -mode resolve: resolves the discovered names against the resolver
-  list, returning only the unique, valid (currently-resolving) ones — this is
+  list, returning only the unique, valid (currently-resolving) ones, this is
   the verification step that drops stale API data.
 - dnsx -a -cname -resp: pulls live A and CNAME records for the verified names.
 
@@ -24,7 +24,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-
 def _prompt_resolvers(default: str = "") -> str:
     """Ask the operator where their resolvers file is. Returns the path.
     Unattended: uses the default (or empty) without blocking."""
@@ -37,7 +36,6 @@ def _prompt_resolvers(default: str = "") -> str:
         return default
     return ans or default
 
-
 def _tools_present(tools=("subfinder", "shuffledns", "dnsx")) -> list[str]:
     """Return any of the given required tools missing from PATH."""
     missing = []
@@ -45,7 +43,6 @@ def _tools_present(tools=("subfinder", "shuffledns", "dnsx")) -> list[str]:
         if shutil.which(t) is None:
             missing.append(t)
     return missing
-
 
 def run_subdomain_enum(domain: str, outdir: Path, command_log: Path,
                        resolvers: str = "", dry_run: bool = False,
@@ -57,7 +54,7 @@ def run_subdomain_enum(domain: str, outdir: Path, command_log: Path,
     Returns the path to the raw dnsx output file if STAGE 2 ran, else the path to
     subfinder's raw name list (STAGE 1 only), else None on failure.
 
-    IMPORTANT: subfinder (STAGE 1) is passive enumeration and needs NO resolvers —
+    IMPORTANT: subfinder (STAGE 1) is passive enumeration and needs NO resolvers , 
     it ALWAYS runs and writes subdomains_<domain>.subfinder.txt (which host
     validation consumes). ONLY the resolve/enrich stage (STAGE 2: shuffledns +
     dnsx) needs a resolvers file; if none is available we skip STAGE 2 and return
@@ -67,24 +64,22 @@ def run_subdomain_enum(domain: str, outdir: Path, command_log: Path,
     "failed to resolve (consider increasing -retry or reducing -threads)" warnings
     that drop live hosts under load: dnsx at 25 threads (vs its ~100 default) with
     5 retries, and shuffledns at 75 (NOT its 1000 default). The 1000 default is
-    benchmark-chasing nonsense for public resolvers — Google/Cloudflare rate-limit
+    benchmark-chasing nonsense for public resolvers, Google/Cloudflare rate-limit
     per client IP, so 1000 concurrent queries just generates SERVFAILs and silently
     drops names (fast-but-wrong, the worst outcome for recon). You're bottlenecked
     by RESOLVER capacity, not client concurrency, so past ~50-100 threads you only
     add errors, not speed. 75 keeps it accurate with negligible extra runtime.
     Raise it only on a private/unmetered resolver you control.
     """
-    # Resolvers are needed ONLY for STAGE 2. Resolve them now, but do NOT bail if
-    # absent — enumeration (STAGE 1) proceeds regardless; STAGE 2 is what's gated.
     if not resolvers:
         resolvers = _prompt_resolvers()
     resolve_ok = bool(resolvers) and (dry_run or Path(resolvers).is_file())
     if not resolve_ok:
         if not resolvers:
-            print("[subdomains] no resolvers file — running subfinder enumeration "
+            print("[subdomains] no resolvers file, running subfinder enumeration "
                   "only (skipping shuffledns/dnsx resolve stage)")
         else:
-            print(f"[subdomains] resolvers file not found: {resolvers} — running "
+            print(f"[subdomains] resolvers file not found: {resolvers}, running "
                   f"subfinder enumeration only (skipping resolve stage)")
 
     safe = domain.replace("/", "_")
@@ -102,21 +97,12 @@ def run_subdomain_enum(domain: str, outdir: Path, command_log: Path,
         print("[dry-run]", cmd_preview, ">", raw_out)
         return raw_out
 
-    # Without resolvers we only need subfinder; with resolvers we need the whole
-    # chain. Check accordingly so a missing shuffledns/dnsx doesn't block the
-    # enumeration-only path host validation depends on.
     need = ("subfinder", "shuffledns", "dnsx") if resolve_ok else ("subfinder",)
     missing = _tools_present(need)
     if missing:
-        print(f"[subdomains] missing tools on PATH: {', '.join(missing)} — skipping")
+        print(f"[subdomains] missing tools on PATH: {', '.join(missing)}, skipping")
         return None
 
-    # STAGE 1 — subfinder ENUMERATION (run separately, NOT hidden in a pipe).
-    # Running it as its own step means we can (a) see it actually ran, (b) count
-    # what it found, and (c) DETECT FAILURE — a silent subfinder failure inside a
-    # pipe looks identical to "found nothing" because the pipe's exit code is
-    # dnsx's. -all uses every source; -recursive enumerates deeper. We drop
-    # -silent's total suppression by capturing to a file and reporting the count.
     sf_cmd = ["subfinder", "-d", domain, "-all", "-recursive", "-silent"]
     with open(command_log, "a") as log:
         log.write(" ".join(sf_cmd) + f"  > {subfinder_out}\n")
@@ -126,41 +112,28 @@ def run_subdomain_enum(domain: str, outdir: Path, command_log: Path,
                                   text=True, errors="replace", timeout=600)
         n_enum = sum(1 for _ in open(subfinder_out)) if subfinder_out.exists() else 0
         if proc.returncode != 0:
-            print(f"[subdomains] WARNING: subfinder exited {proc.returncode} — "
+            print(f"[subdomains] WARNING: subfinder exited {proc.returncode}, "
                   f"enumeration may be incomplete. stderr: "
                   f"{(proc.stderr or '').strip()[:200]}")
         if n_enum == 0:
-            # This is the case the old pipe hid. Enumeration produced nothing —
-            # could be a genuinely tiny footprint, OR subfinder failing (no API
-            # keys/config, network, rate-limit). Say so loudly instead of quietly
-            # sliding into validation-only.
             print(f"[subdomains] NOTE: subfinder found 0 names for {domain}. "
                   f"If this domain should have subdomains, check subfinder's API "
                   f"keys/config (~/.config/subfinder/provider-config.yaml) and "
-                  f"network — validation will run but there's nothing new to verify.")
+                  f"network, validation will run but there's nothing new to verify.")
         else:
             print(f"[subdomains] subfinder enumerated {n_enum} candidate name(s)")
     except subprocess.TimeoutExpired:
-        print("[subdomains] subfinder timed out (600s) — using whatever it wrote")
+        print("[subdomains] subfinder timed out (600s), using whatever it wrote")
         n_enum = sum(1 for _ in open(subfinder_out)) if subfinder_out.exists() else 0
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"[subdomains] subfinder failed to run: {e} — skipping this domain")
+        print(f"[subdomains] subfinder failed to run: {e}, skipping this domain")
         return None
 
-    # STAGE 2 — VALIDATION: resolve the enumerated names (shuffledns) and pull
-    # live A/CNAME records (dnsx). Feeds from subfinder's file so it only ever
-    # validates what enumeration actually produced. SKIPPED when no resolvers are
-    # available — in that case subfinder's name list is the deliverable (host
-    # validation resolves names itself), so we return the subfinder output.
     if not resolve_ok:
         print("[subdomains] enumeration-only (no resolve stage): "
               f"{subfinder_out.name} is the output for host validation")
         return subfinder_out if subfinder_out.exists() else None
 
-    # shlex.quote() every scope-derived / user-influenced value that reaches the
-    # shell. domain and resolvers come from config/scope; subfinder_out is derived
-    # from domain so it inherits the taint. Thread/retry counts are ints from
-    # config and are not shell-injectable, so they stay bare.
     q_subfinder_out = shlex.quote(str(subfinder_out))
     q_domain = shlex.quote(domain)
     q_resolvers = shlex.quote(str(resolvers))
@@ -175,28 +148,18 @@ def run_subdomain_enum(domain: str, outdir: Path, command_log: Path,
         subprocess.run(pipeline, shell=True, stdout=out, check=False)
     return raw_out if raw_out.exists() else None
 
-
-# ---- Parsing + cleaning ----
-
 import csv
 import re
 from dataclasses import dataclass, field
 
-
 @dataclass
 class DnsxRecord:
     subdomain: str
-    rtype: str          # A | CNAME | ...
+    rtype: str
     value: str
 
-
-# dnsx output parsing. We request -json now (stable, structured), but also keep
-# a text-format fallback so an older/text-mode dnsx still parses. ANSI color
-# codes (dnsx sometimes emits them even to a pipe) are stripped first.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-# text -resp lines look like:  host [A] [1.2.3.4]   or   host [CNAME] [target.]
 _LINE_RE = re.compile(r"^(?P<host>\S+)\s+\[(?P<type>[A-Z]+)\]\s+\[(?P<value>[^\]]+)\]")
-
 
 def parse_dnsx(raw_path: Path) -> list[DnsxRecord]:
     records: list[DnsxRecord] = []
@@ -211,7 +174,6 @@ def parse_dnsx(raw_path: Path) -> list[DnsxRecord]:
         if not line:
             continue
 
-        # --- primary: JSON lines from `dnsx -json` ---
         if line.startswith("{"):
             try:
                 obj = _json.loads(line)
@@ -220,19 +182,14 @@ def parse_dnsx(raw_path: Path) -> list[DnsxRecord]:
             host = (obj.get("host") or "").strip().lower().rstrip(".")
             if not host:
                 continue
-            # A records: obj["a"] = ["1.2.3.4", ...]
             for ip in obj.get("a", []) or []:
                 records.append(DnsxRecord(host, "A", str(ip).strip().rstrip(".")))
-            # CNAME records: obj["cname"] = ["target.", ...]
             for cn in obj.get("cname", []) or []:
                 records.append(DnsxRecord(host, "CNAME", str(cn).strip().rstrip(".")))
-            # if neither present but host resolved, still record the host so it
-            # isn't lost (value empty) — keeps the subdomain in inventory
             if not obj.get("a") and not obj.get("cname"):
                 records.append(DnsxRecord(host, "A", ""))
             continue
 
-        # --- fallback: bracketed text format  host [A] [1.2.3.4] ---
         m = _LINE_RE.match(line)
         if m:
             records.append(DnsxRecord(
@@ -242,13 +199,9 @@ def parse_dnsx(raw_path: Path) -> list[DnsxRecord]:
             ))
             continue
 
-        # --- last resort: a bare hostname on its own line (subfinder-style) ---
-        # if the line is just a domain-looking token, keep it as a host with no
-        # value, so resolved names are never silently dropped.
         if re.fullmatch(r"[a-z0-9._-]+\.[a-z]{2,}", line, re.IGNORECASE):
             records.append(DnsxRecord(line.lower().rstrip("."), "A", ""))
     return records
-
 
 def correlate_to_targets(records: list[DnsxRecord],
                          target_ips: set[str]) -> tuple[dict[str, list[str]], list[dict]]:
@@ -260,11 +213,10 @@ def correlate_to_targets(records: list[DnsxRecord],
 
     Returns:
       enrichment: {target_ip: [hostname, ...]} for IPs that a subdomain resolves
-                  to — used to annotate the scan summary.
-      inventory:  [{subdomain, ip, cname, matched_target}] — the full record of
+                  to, used to annotate the scan summary.
+      inventory:  [{subdomain, ip, cname, matched_target}], the full record of
                   every subdomain found, for the report tab.
     """
-    # build subdomain -> (ips, cnames)
     by_sub: dict[str, dict[str, list[str]]] = {}
     for r in records:
         d = by_sub.setdefault(r.subdomain, {"A": [], "CNAME": []})
@@ -279,12 +231,10 @@ def correlate_to_targets(records: list[DnsxRecord],
         ips = recs["A"]
         cnames = recs["CNAME"]
         matched = [ip for ip in ips if ip in target_ips]
-        # enrichment: attach this hostname to any target IP it points at
         for ip in matched:
             enrichment.setdefault(ip, [])
             if sub not in enrichment[ip]:
                 enrichment[ip].append(sub)
-        # inventory row(s): one per resolved IP (or a bare row if only CNAME)
         if ips:
             for ip in ips:
                 inventory.append({
@@ -299,7 +249,6 @@ def correlate_to_targets(records: list[DnsxRecord],
                 "cname": ", ".join(cnames), "matched_target": "",
             })
     return enrichment, inventory
-
 
 def run_phase0_correlation(domains: list[str], target_ips: set[str],
                            outdir: Path, command_log: Path,
@@ -316,7 +265,6 @@ def run_phase0_correlation(domains: list[str], target_ips: set[str],
             all_records.extend(parse_dnsx(raw))
     enrichment, inventory = correlate_to_targets(all_records, target_ips)
     if not dry_run:
-        # write the full inventory CSV for the report tab
         import csv
         inv_csv = outdir / "subdomain_inventory.csv"
         with open(inv_csv, "w", newline="", encoding="utf-8") as fh:
@@ -330,7 +278,6 @@ def run_phase0_correlation(domains: list[str], target_ips: set[str],
               f"{n_match} matched to target IP(s) -> {inv_csv}")
     return enrichment, inventory
 
-
 def _pick_value(records: list[DnsxRecord]) -> tuple[str, str]:
     """For one subdomain's records, choose the representative value:
     prefer the SHORTEST CNAME; if no CNAME, any A record. Returns (type, value)."""
@@ -341,11 +288,9 @@ def _pick_value(records: list[DnsxRecord]) -> tuple[str, str]:
     a_records = [r.value for r in records if r.rtype == "A" and r.value]
     if a_records:
         return ("A", a_records[0])
-    # fallback: any record at all
     if records:
         return (records[0].rtype, records[0].value)
     return ("", "")
-
 
 def write_raw_csv(records: list[DnsxRecord], csv_path: Path) -> int:
     """Raw CSV: every record as-is (all A/CNAME lines, no dedup), for analytics.
@@ -356,7 +301,6 @@ def write_raw_csv(records: list[DnsxRecord], csv_path: Path) -> int:
         for r in records:
             w.writerow([r.subdomain, r.rtype, r.value])
     return len(records)
-
 
 def write_cleaned_csv(records: list[DnsxRecord], csv_path: Path) -> int:
     """Cleaned CSV: exactly one row per UNIQUE subdomain. Value preference is
@@ -376,7 +320,6 @@ def write_cleaned_csv(records: list[DnsxRecord], csv_path: Path) -> int:
         w.writerows(rows)
     return len(rows)
 
-
 def process_domain(domain: str, outdir: Path, command_log: Path,
                    resolvers: str = "", dry_run: bool = False) -> Path | None:
     """Run enumeration, then (if it resolved) write raw CSV (all records) and
@@ -394,8 +337,6 @@ def process_domain(domain: str, outdir: Path, command_log: Path,
         return None
     safe = domain.replace("/", "_")
     subfinder_out = outdir / f"subdomains_{safe}.subfinder.txt"
-    # Enumeration-only: run_subdomain_enum returned the bare-name file (no dnsx
-    # JSON to parse into CSVs). host validation reads the .subfinder.txt itself.
     if Path(out) == subfinder_out:
         n = sum(1 for _ in open(out)) if Path(out).is_file() else 0
         print(f"[subdomains] {domain}: {n} enumerated name(s) "

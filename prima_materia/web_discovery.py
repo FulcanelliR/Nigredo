@@ -15,11 +15,11 @@ operate.
 
 URL POOL: katana + gau (+ the existing web_urls seeds) are merged and
 DEDUPLICATED BY PATH (query string dropped) with static assets removed, so we
-scan unique end directories/endpoints once — not the same directory many times
+scan unique end directories/endpoints once, not the same directory many times
 because of all the items on it. The clean pool feeds nuclei and the 403 pool.
 
 Each tool's RAW output is preserved on disk (and gets its own report tab).
-All three are optional Go tools — each skips gracefully if not installed.
+All three are optional Go tools, each skips gracefully if not installed.
 """
 from __future__ import annotations
 
@@ -29,9 +29,6 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
-
-# static-asset extensions we drop from the discovery pool (we want end
-# directories/endpoints, not every image/font/style on a page)
 STATIC_ASSET_EXTS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".bmp", ".tiff",
     ".css", ".js", ".map", ".woff", ".woff2", ".ttf", ".eot", ".otf",
@@ -40,17 +37,15 @@ STATIC_ASSET_EXTS = {
     ".class", ".swf",
 }
 
-
 def _proxy_for_go_tools(proxy: str) -> str:
     """Normalize a proxy URL for the ProjectDiscovery/Go tools (httpx, katana,
     gau). These reject an https:// SCHEME proxy ("unsupported proxy scheme:
     https"). A forwarding proxy that intercepts HTTPS (Burp, ZAP, mitmproxy) is
-    still addressed as http://host:port — the scheme describes how you REACH the
+    still addressed as http://host:port, the scheme describes how you REACH the
     proxy, not what it forwards. So downgrade https->http; leave http/socks alone."""
     if proxy and proxy.lower().startswith("https://"):
         return "http://" + proxy[len("https://"):]
     return proxy
-
 
 def _find_pd_httpx() -> str:
     """Locate ProjectDiscovery's httpx (the Go binary), NOT the Python httpx
@@ -61,28 +56,22 @@ def _find_pd_httpx() -> str:
     the PD tool. Returns '' if only the Python httpx (or nothing) is found."""
     import os
     candidates = []
-    # explicit Go bin locations first (most reliable)
     for base in (os.path.expanduser("~/go/bin"), "/root/go/bin",
                  "/usr/local/bin", "/usr/bin"):
         p = os.path.join(base, "httpx")
         if os.path.isfile(p):
             candidates.append(p)
-    # then whatever is on PATH
     which = shutil.which("httpx")
     if which and which not in candidates:
         candidates.append(which)
 
     for c in candidates:
         try:
-            # PD httpx supports -version and prints "projectdiscovery"; the Python
-            # httpx CLI does not have -version and errors differently.
             res = subprocess.run([c, "-version"], capture_output=True, text=True, errors="replace",
                                  timeout=10)
             blob = (res.stdout + res.stderr).lower()
             if "projectdiscovery" in blob or "httpx version" in blob:
                 return c
-            # some builds print just a version string to stderr with -version;
-            # fall back to checking help for the -l flag (PD has it, Python doesn't)
             res2 = subprocess.run([c, "-h"], capture_output=True, text=True, errors="replace",
                                   timeout=10)
             if "-l," in (res2.stdout + res2.stderr) or "-list" in (res2.stdout + res2.stderr):
@@ -91,16 +80,13 @@ def _find_pd_httpx() -> str:
             continue
     return ""
 
-
 def _has_static_ext(path: str) -> bool:
     p = path.lower()
     dot = p.rfind(".")
     if dot == -1:
         return False
-    # take the extension, guard against querystring leftovers
     ext = p[dot:]
     return ext in STATIC_ASSET_EXTS
-
 
 def path_key(url: str) -> str:
     """Canonical dedup key: scheme://host/path with the QUERY STRING DROPPED,
@@ -112,7 +98,6 @@ def path_key(url: str) -> str:
         return f"{p.scheme.lower()}://{host}{path}"
     except Exception:  # noqa: BLE001
         return url.strip()
-
 
 def dedup_urls(urls, drop_static: bool = True) -> list[str]:
     """Dedup a URL iterable by path (drop query), optionally removing static
@@ -133,11 +118,8 @@ def dedup_urls(urls, drop_static: bool = True) -> list[str]:
         if key in seen:
             continue
         seen.add(key)
-        out.append(key)     # store the canonical path-key form (query dropped)
+        out.append(key)
     return out
-
-
-# ----------------------------- httpx -----------------------------
 
 def _save_tool_targets(outdir, tool, path):
     try:
@@ -148,7 +130,6 @@ def _save_tool_targets(outdir, tool, path):
             _a.save_targets(outdir, tool, f.read_text(errors="replace").splitlines())
     except Exception:
         pass
-
 
 def run_httpx(web_file: Path, outdir: Path, command_log: Path,
               proxy: str = "", dry_run: bool = False) -> Path | None:
@@ -163,7 +144,7 @@ def run_httpx(web_file: Path, outdir: Path, command_log: Path,
                   "github.com/projectdiscovery/httpx/cmd/httpx@latest "
                   "(and ensure ~/go/bin precedes the python bin on PATH)")
         else:
-            print("[httpx] not installed — skipping "
+            print("[httpx] not installed, skipping "
                   "(go install github.com/projectdiscovery/httpx/cmd/httpx@latest)")
         return None
     if not Path(web_file).is_file():
@@ -181,8 +162,6 @@ def run_httpx(web_file: Path, outdir: Path, command_log: Path,
         return None
     print(f"[httpx] fingerprinting live hosts from {Path(web_file).name}")
     try:
-        # capture so httpx's per-host output doesn't flood the terminal
-        # (results go to the JSONL -o file); surface a count
         subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False)
     except OSError as e:
         print(f"[httpx] failed: {e}")
@@ -195,7 +174,6 @@ def run_httpx(web_file: Path, outdir: Path, command_log: Path,
         print(f"[httpx] fingerprinted {n} host(s) -> {out_jsonl.name}")
         return out_jsonl
     return None
-
 
 def parse_httpx(jsonl_path: Path) -> list[dict]:
     """Parse httpx JSONL into rows: url, status, title, webserver, tech, cdn."""
@@ -224,26 +202,19 @@ def parse_httpx(jsonl_path: Path) -> list[dict]:
         })
     return rows
 
-
-# ----------------------------- katana -----------------------------
-
 def run_katana(web_file: Path, outdir: Path, command_log: Path,
                proxy: str = "", depth: int = 2, dry_run: bool = False) -> Path | None:
-    """Fast crawl to discover URLs (shallow — FunnelWeb does the deep JS crawl).
+    """Fast crawl to discover URLs (shallow, FunnelWeb does the deep JS crawl).
     Writes raw URLs to katana_output.txt. Returns that path, or None."""
     _save_tool_targets(outdir, "katana", web_file)
     script = shutil.which("katana")
     if not script:
-        print("[katana] not installed — skipping "
+        print("[katana] not installed, skipping "
               "(go install github.com/projectdiscovery/katana/cmd/katana@latest)")
         return None
     if not Path(web_file).is_file():
         return None
     out_txt = Path(outdir) / "katana_output.txt"
-    # -d depth (shallow), -jc pull js-referenced endpoints, -silent quiet.
-    # -fs rdn: field-scope = root domain name — keeps the crawl within the
-    # target's root domain (and its subdomains), so katana doesn't wander off to
-    # third-party sites it finds links to.
     cmd = [script, "-list", str(web_file), "-d", str(depth),
            "-fs", "rdn", "-jc", "-silent", "-o", str(out_txt)]
     if proxy:
@@ -255,8 +226,6 @@ def run_katana(web_file: Path, outdir: Path, command_log: Path,
         return None
     print(f"[katana] crawling to discover URLs (depth {depth})")
     try:
-        # capture output so katana's per-URL crawl stream doesn't flood the
-        # terminal (results go to the -o file); surface only a count
         subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False)
     except OSError as e:
         print(f"[katana] failed: {e}")
@@ -270,9 +239,6 @@ def run_katana(web_file: Path, outdir: Path, command_log: Path,
         return out_txt
     return None
 
-
-# ----------------------------- gau -----------------------------
-
 def run_gau(domains, outdir: Path, command_log: Path,
             proxy: str = "", extra: list | None = None,
             dry_run: bool = False) -> Path | None:
@@ -283,14 +249,13 @@ def run_gau(domains, outdir: Path, command_log: Path,
     domains from stdin."""
     script = shutil.which("gau")
     if not script:
-        print("[gau] not installed — skipping "
+        print("[gau] not installed, skipping "
               "(go install github.com/lc/gau/v2/cmd/gau@latest)")
         return None
     domains = [d.strip() for d in domains if d and d.strip()]
     if not domains:
         return None
     out_txt = Path(outdir) / "gau_output.txt"
-    # --threads for speed; --subs include subdomains. Key-free by default.
     cmd = [script, "--threads", "5", "--subs", "--o", str(out_txt)]
     if proxy:
         gau_proxy = _proxy_for_go_tools(proxy)
@@ -307,8 +272,6 @@ def run_gau(domains, outdir: Path, command_log: Path,
         return None
     print(f"[gau] mining historical URLs for {len(domains)} domain(s)")
     try:
-        # Capture stdout/stderr so gau's full URL dump doesn't flood the terminal
-        # (it already writes results to the --o file). We only surface a count.
         res = subprocess.run(cmd, input="\n".join(domains) + "\n",
                              text=True, errors="replace", capture_output=True, check=False)
     except OSError as e:
@@ -323,9 +286,6 @@ def run_gau(domains, outdir: Path, command_log: Path,
         return out_txt
     return None
 
-
-# --------------------- merge into the URL pool ---------------------
-
 def _read_lines(path) -> list[str]:
     try:
         return [l.strip() for l in Path(path).read_text(errors="replace").splitlines()
@@ -333,28 +293,24 @@ def _read_lines(path) -> list[str]:
     except (OSError, TypeError):
         return []
 
-
 def run_httpx_liveness(urls_file: Path, outdir: Path, command_log: Path,
                        proxy: str = "", retries: int = 3,
                        dry_run: bool = False) -> "set | None":
     """Run httpx over a URL list purely to check LIVENESS. Returns the set of
     URLs that returned a live response. Used to filter katana/gau discoveries
-    (which are unverified) before they reach nuclei — so we don't waste scans on
+    (which are unverified) before they reach nuclei, so we don't waste scans on
     dead historical/crawled URLs. Retries guard against transient false-drops.
 
     (Separate from run_httpx, which fingerprints the known seed hosts.)"""
     script = _find_pd_httpx()
     if not script:
-        # PD httpx missing: can't filter, so DON'T drop anything — pass all through
-        print("[httpx] ProjectDiscovery httpx not found — skipping liveness filter "
+        print("[httpx] ProjectDiscovery httpx not found, skipping liveness filter "
               "(katana/gau URLs pass through unverified)")
         return None
     urls_file = Path(urls_file)
     if not urls_file.is_file() or urls_file.stat().st_size == 0:
         return set()
     live_out = Path(outdir) / "httpx_liveness.txt"
-    # -silent + plain URL output; -retries guards transient errors; we only want
-    # the list of live URLs here (not full fingerprint json).
     cmd = [script, "-l", str(urls_file), "-silent", "-no-color",
            "-retries", str(retries), "-o", str(live_out)]
     if proxy:
@@ -366,10 +322,9 @@ def run_httpx_liveness(urls_file: Path, outdir: Path, command_log: Path,
         return None
     print(f"[httpx] liveness-filtering {urls_file.name} (retries {retries})")
     try:
-        # capture so httpx's per-URL output doesn't flood the terminal
         subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False)
     except OSError as e:
-        print(f"[httpx] liveness filter failed: {e} — passing URLs through unfiltered")
+        print(f"[httpx] liveness filter failed: {e}, passing URLs through unfiltered")
         return None
     if not live_out.is_file():
         return set()
@@ -378,13 +333,12 @@ def run_httpx_liveness(urls_file: Path, outdir: Path, command_log: Path,
     print(f"[httpx] {len(live)} live URL(s) after liveness filter")
     return live
 
-
 def resolution_filter(pool_file: Path, command_log=None) -> Path:
     """DNS-resolution pre-filter for the takeover pool.
 
-    Drops NXDOMAIN ghosts (hosts that no longer resolve at all — the stale gau/
+    Drops NXDOMAIN ghosts (hosts that no longer resolve at all, the stale gau/
     katana historical hosts that flooded nuclei with ~100% connection errors and
-    0 findings). KEEPS anything that resolves, INCLUDING dangling CNAMEs — because
+    0 findings). KEEPS anything that resolves, INCLUDING dangling CNAMEs, because
     a resolving-but-dangling host is exactly a subdomain-takeover candidate, which
     is what the takeover pass exists to find.
 
@@ -402,7 +356,6 @@ def resolution_filter(pool_file: Path, command_log=None) -> Path:
     if not urls:
         return Path(pool_file)
 
-    # group URLs by host so we resolve each host once
     host_urls: dict[str, list[str]] = {}
     for u in urls:
         try:
@@ -415,10 +368,8 @@ def resolution_filter(pool_file: Path, command_log=None) -> Path:
 
     def _resolves(host: str) -> bool:
         if not host:
-            return True  # can't parse a host -> keep (fail-open)
+            return True
         ok = False
-        # prefer dig (catches CNAME chains / dangling that still resolve); fall
-        # back to socket. Any answer at all = keep.
         try:
             if shutil.which("dig"):
                 out = subprocess.run(["dig", "+short", host],
@@ -435,9 +386,6 @@ def resolution_filter(pool_file: Path, command_log=None) -> Path:
                 ok = False
         return ok
 
-    # Resolve hosts CONCURRENTLY — serial 8s-timeout lookups over a big takeover
-    # pool (144 hosts) could take ~19 min worst case. A thread pool turns that
-    # into ~seconds. DNS/subprocess lookups are I/O-bound, so threads are ideal.
     from concurrent.futures import ThreadPoolExecutor
     unique_hosts = list(host_urls.keys())
     workers = min(20, max(1, len(unique_hosts)))
@@ -468,7 +416,6 @@ def resolution_filter(pool_file: Path, command_log=None) -> Path:
           f"dangling CNAMEs kept as takeover candidates)")
     return Path(out_file)
 
-
 def build_url_pool(seed_file: Path, katana_out=None, gau_out=None,
                    pool_file: Path | None = None, live_urls: set | None = None) -> Path:
     """Merge the seed web_urls with katana + gau discoveries, dedup by path,
@@ -477,15 +424,13 @@ def build_url_pool(seed_file: Path, katana_out=None, gau_out=None,
 
     Seeds are already liveness-verified by probe.py, so they always pass through.
     If `live_urls` is provided (from httpx liveness filter), katana/gau URLs are
-    kept ONLY if their live form is in that set — so nuclei scans a fully-live
+    kept ONLY if their live form is in that set, so nuclei scans a fully-live
     pool. If `live_urls` is None (httpx missing/failed), katana/gau pass through
     unfiltered (fail-open: better to scan a few dead URLs than drop live ones)."""
     seeds = _read_lines(seed_file)
     katana = _read_lines(katana_out) if katana_out else []
     gau = _read_lines(gau_out) if gau_out else []
 
-    # seeds always kept (probe-verified). katana/gau filtered by liveness if we
-    # have the live set.
     discovered = katana + gau
     if live_urls is not None:
         live_keys = {path_key(u) for u in live_urls}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fix PATH so external tools resolve for the subprocesses nigredo spawns.
 
-nigredo runs as a NORMAL USER (nmap carries cap_net_raw instead — see setup.sh),
+nigredo runs as a NORMAL USER (nmap carries cap_net_raw instead, see setup.sh),
 so the common case is simply ensuring the user's own ~/go/bin / ~/.local/bin /
 ~/.cargo/bin are on PATH for every subprocess, since those aren't always on an
 interactive shell's PATH (and uv run doesn't guarantee them). Prepending the
@@ -10,7 +10,7 @@ user's own tool dirs to the user's own PATH crosses no privilege boundary.
 A $SUDO_USER bridge is retained ONLY for the optional "run under sudo" fallback:
 there, sudo strips PATH and the invoking user's ~/go/bin falls off it entirely,
 so we resolve that user's dirs via $SUDO_USER. (Caveat for that fallback only:
-prepending user-writable dirs to root's PATH is the classic escalation vector —
+prepending user-writable dirs to root's PATH is the classic escalation vector , 
 which is exactly why the default is no-sudo. Prefer the capability model.)
 
 Idempotent and safe to call on every run; it only adds directories that exist
@@ -21,31 +21,26 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-
 def _candidate_dirs() -> list[str]:
     dirs: list[str] = []
 
-    # the user who invoked sudo (their home is where go/bin usually lives)
     sudo_user = os.environ.get("SUDO_USER")
     homes: list[Path] = []
     if sudo_user:
-        # resolve that user's home without assuming /home/<user>
         try:
             import pwd
             homes.append(Path(pwd.getpwnam(sudo_user).pw_dir))
         except (KeyError, ImportError):
             homes.append(Path(f"/home/{sudo_user}"))
-    # current HOME too (covers non-sudo and root-owned installs)
     if os.environ.get("HOME"):
         homes.append(Path(os.environ["HOME"]))
     homes.append(Path("/root"))
 
     for h in homes:
-        dirs.append(str(h / "go" / "bin"))          # Go tools
-        dirs.append(str(h / ".local" / "bin"))      # pipx / pip --user
-        dirs.append(str(h / ".cargo" / "bin"))      # Rust (feroxbuster if cargo)
+        dirs.append(str(h / "go" / "bin"))
+        dirs.append(str(h / ".local" / "bin"))
+        dirs.append(str(h / ".cargo" / "bin"))
 
-    # system locations that a stripped sudo PATH often omits
     dirs += [
         "/usr/local/bin",
         "/usr/local/go/bin",
@@ -53,7 +48,6 @@ def _candidate_dirs() -> list[str]:
         "/opt/go/bin",
     ]
     return dirs
-
 
 def _user_site_packages() -> list[str]:
     """The invoking user's Python site-packages dirs (pip install --user).
@@ -65,7 +59,7 @@ def _user_site_packages() -> list[str]:
     root's Python import user-installed modules, fixing that class of tool."""
     sudo_user = os.environ.get("SUDO_USER")
     if not sudo_user:
-        return []                      # not under sudo; nothing to bridge
+        return []
     try:
         import pwd
         home = Path(pwd.getpwnam(sudo_user).pw_dir)
@@ -75,14 +69,12 @@ def _user_site_packages() -> list[str]:
     base = home / ".local" / "lib"
     if not base.is_dir():
         return []
-    # include every pythonX.Y/site-packages under ~/.local/lib (version-agnostic)
     out = []
     for py in sorted(base.glob("python*")):
         sp = py / "site-packages"
         if sp.is_dir():
             out.append(str(sp))
     return out
-
 
 def repair_pythonpath(verbose: bool = True) -> list[str]:
     """Add the invoking user's site-packages to PYTHONPATH (in-process) so
@@ -96,7 +88,7 @@ def repair_pythonpath(verbose: bool = True) -> list[str]:
     added = []
     for d in dirs:
         if d not in have:
-            parts.append(d)            # append: don't shadow root's own modules
+            parts.append(d)
             have.add(d)
             added.append(d)
     if added:
@@ -105,7 +97,6 @@ def repair_pythonpath(verbose: bool = True) -> list[str]:
             print(f"[path] added {len(added)} user site-packages dir(s) to "
                   f"PYTHONPATH (sudo bridge): " + ", ".join(added))
     return added
-
 
 def repair_path(verbose: bool = True) -> list[str]:
     """Prepend existing tool dirs to PATH (in-process). Returns dirs added.
@@ -117,7 +108,7 @@ def repair_path(verbose: bool = True) -> list[str]:
 
     for d in _candidate_dirs():
         if d and d not in have and Path(d).is_dir():
-            parts.insert(0, d)      # prepend so our tools win
+            parts.insert(0, d)
             have.add(d)
             added.append(d)
 
@@ -129,6 +120,5 @@ def repair_path(verbose: bool = True) -> list[str]:
             print(f"[path] added {len(added)} tool dir(s) to PATH{ctx}: "
                   + ", ".join(added))
 
-    # bridge user site-packages into PYTHONPATH (fixes user-pip tools under sudo)
     repair_pythonpath(verbose=verbose)
     return added

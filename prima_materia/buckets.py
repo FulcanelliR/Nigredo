@@ -2,19 +2,19 @@
 """Cloud storage (bucket/blob) enumeration via GrayHatWarfare (phase 1).
 
 Queries GrayHatWarfare's v2 API for publicly-indexed cloud storage across all
-providers it covers — Amazon S3 (type "bucket"), Azure Blob (type "container"),
+providers it covers, Amazon S3 (type "bucket"), Azure Blob (type "container"),
 Google Cloud Storage (type "google"), and DigitalOcean Spaces (type
-"digitalocean") — matching the target domain, company name, and any storage
+"digitalocean"), matching the target domain, company name, and any storage
 hostnames harvested from prior recon (the rDNS/S3-hostname clue).
 
 Records BOTH open (public) and private buckets with a status column: a confirmed
 private bucket still tells you it exists for manual brute-forcing. For each
-bucket it also pulls the file listing (capped, configurable) — but the bucket
+bucket it also pulls the file listing (capped, configurable), but the bucket
 URL and total file count are ALWAYS recorded so nothing is lost even when the
 per-bucket file listing is truncated.
 
 Auth: Bearer token from grayhat_api_key (config) or GRAYHAT_API_KEY env var.
-Discovery only — queries a third-party index, never touches the target's infra.
+Discovery only, queries a third-party index, never touches the target's infra.
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ API_BASE = "https://buckets.grayhatwarfare.com/api/v2"
 BUCKETS_URL = f"{API_BASE}/buckets"
 FILES_URL = f"{API_BASE}/files"
 
-# type -> friendly provider label
 PROVIDER = {
     "bucket": "AWS S3",
     "container": "Azure Blob",
@@ -38,7 +37,6 @@ PROVIDER = {
     "digitalocean": "DigitalOcean Spaces",
 }
 
-# filename fragments that suggest a sensitive/high-value file (triage flag)
 SENSITIVE_HINTS = [
     "backup", "bak", "dump", "sql", "db", "database", ".env", "env.",
     "config", "conf", "secret", "password", "passwd", "creds", "credential",
@@ -47,7 +45,6 @@ SENSITIVE_HINTS = [
     "archive", ".zip", ".tar", ".gz", ".7z", ".rar", "export", "backup",
 ]
 
-# hostnames in prior recon that reveal a bucket name
 _STORAGE_HOST_RE = re.compile(
     r"([a-z0-9][a-z0-9.\-]{1,62})"
     r"\.(?:s3[.-][a-z0-9\-]*\.amazonaws\.com|s3\.amazonaws\.com"
@@ -56,16 +53,9 @@ _STORAGE_HOST_RE = re.compile(
     re.IGNORECASE,
 )
 
-
 class GrayhatError(RuntimeError):
     pass
 
-
-# ---- Tier lever: maps operator's GrayHatWarfare subscription to concrete API
-# behavior. Higher tiers unlock features that ERROR on lower tiers (regex is
-# Premium+; unlimited scroll is Enterprise), so the tier both protects the key
-# from unusable calls AND unlocks capability. Defaults to 'low' (free) — an
-# unattended run never assumes paid features.
 TIERS = {
     "low":    {"regex": False, "max_keywords": 4,  "file_cap": 200,
                "max_pages": 1,  "exclusions": 0,  "sort": False},
@@ -77,14 +67,11 @@ TIERS = {
                "max_pages": 50, "exclusions": 999, "sort": True},
 }
 
-
 def tier_settings(tier: str) -> dict:
     return TIERS.get((tier or "low").lower(), TIERS["low"])
 
-
 def _cache_path(outdir: Path) -> Path:
     return Path(outdir) / ".grayhat_search_cache.json"
-
 
 def _load_cache(outdir: Path) -> dict:
     p = _cache_path(outdir)
@@ -95,13 +82,11 @@ def _load_cache(outdir: Path) -> dict:
             return {}
     return {}
 
-
 def _save_cache(outdir: Path, cache: dict) -> None:
     try:
         _cache_path(outdir).write_text(json.dumps(cache))
     except OSError:
         pass
-
 
 def search_files_regex(api_key: str, regex: str, limit: int = 1000,
                        timeout: int = 30, max_pages: int = 1) -> list[dict]:
@@ -111,11 +96,10 @@ def search_files_regex(api_key: str, regex: str, limit: int = 1000,
     Per GrayHat's docs, regex search expects the pattern BASE64-encoded in the
     keywords field alongside regexp=1. Also: the engine matches the whole
     filename with ^/$ implicit (and stripped if provided), and matches only the
-    filename part (not domain/protocol). A non-Premium+ key gets 401 here — the
+    filename part (not domain/protocol). A non-Premium+ key gets 401 here, the
     caller detects that and skips the regex phase.
     """
     import base64
-    # strip redundant anchors (GrayHat makes ^/$ implicit) then base64-encode
     pattern = regex
     if pattern.startswith("^"):
         pattern = pattern[1:]
@@ -125,26 +109,21 @@ def search_files_regex(api_key: str, regex: str, limit: int = 1000,
     params = {"keywords": b64, "regexp": 1, "limit": limit}
     return _ghw_get_all(FILES_URL, api_key, params, timeout, "files", max_pages)
 
-
 def _headers(api_key: str) -> dict:
     return {"Authorization": f"Bearer {api_key}"}
 
-
-# module-level counter of live GrayHat API searches this run (for credit report)
 _ghw_call_count = 0
-
 
 def _count_call():
     global _ghw_call_count
     _ghw_call_count += 1
-
 
 def _ghw_get(url: str, api_key: str, params: dict, timeout: int,
              result_key: str, _max_retries: int = 4) -> list[dict]:
     """GET a GrayHat endpoint with bounded exponential back-off on 429/503
     (honoring Retry-After). Previously a transient 429 was caught by the caller
     as 'no results' and silently dropped a keyword/bucket; now we retry, and only
-    a persistent rate-limit (or any other 4xx/5xx — e.g. 401 for a non-Premium
+    a persistent rate-limit (or any other 4xx/5xx, e.g. 401 for a non-Premium
     key) raises, so the caller's existing handling still fires. Counts one call
     per attempt that reached a verdict, not the backed-off retries."""
     import time
@@ -157,7 +136,7 @@ def _ghw_get(url: str, api_key: str, params: dict, timeout: int,
                 wait = min(float(ra), 60.0) if ra else delay
             except ValueError:
                 wait = delay
-            print(f"[grayhat] {resp.status_code} rate-limited — backing off "
+            print(f"[grayhat] {resp.status_code} rate-limited, backing off "
                   f"{wait:.0f}s (retry {attempt + 1}/{_max_retries})")
             time.sleep(wait)
             delay = min(delay * 2, 60.0)
@@ -165,8 +144,7 @@ def _ghw_get(url: str, api_key: str, params: dict, timeout: int,
         _count_call()
         resp.raise_for_status()
         return resp.json().get(result_key, []) or []
-    return []   # unreachable: the loop always returns or raises
-
+    return []
 
 def harvest_storage_hostnames(outdir: Path) -> list[str]:
     """Pull candidate bucket names from prior recon output (the rDNS clue).
@@ -185,11 +163,10 @@ def harvest_storage_hostnames(outdir: Path) -> list[str]:
             except OSError:
                 continue
             for m in _STORAGE_HOST_RE.finditer(text):
-                name = m.group(1).split(".")[0]   # left-most label = bucket name
+                name = m.group(1).split(".")[0]
                 if name and len(name) > 2 and name not in ("www", "s3"):
                     candidates.add(name.lower())
     return sorted(candidates)
-
 
 def _ghw_get_all(url: str, api_key: str, params: dict, timeout: int,
                  result_key: str, max_pages: int = 1) -> list[dict]:
@@ -210,9 +187,8 @@ def _ghw_get_all(url: str, api_key: str, params: dict, timeout: int,
         batch = _ghw_get(url, api_key, params, timeout, result_key)
         out.extend(batch)
         if len(batch) < per_page:
-            break   # short page => last page; don't spend another call
+            break
     return out
-
 
 def search_buckets(api_key: str, keyword: str, limit: int = 100,
                    timeout: int = 30, max_pages: int = 1) -> list[dict]:
@@ -220,7 +196,6 @@ def search_buckets(api_key: str, keyword: str, limit: int = 100,
     Pages up to `max_pages` (per the operator's tier)."""
     params = {"keywords": keyword, "limit": limit}
     return _ghw_get_all(BUCKETS_URL, api_key, params, timeout, "buckets", max_pages)
-
 
 def search_files(api_key: str, keyword: str = "", buckets: str = "",
                  limit: int = 1000, timeout: int = 30,
@@ -235,7 +210,6 @@ def search_files(api_key: str, keyword: str = "", buckets: str = "",
         params["buckets"] = buckets
     return _ghw_get_all(FILES_URL, api_key, params, timeout, "files", max_pages)
 
-
 def _is_sensitive(filename: str, fullpath: str = "") -> str:
     hay = (filename + " " + fullpath).lower()
     for hint in SENSITIVE_HINTS:
@@ -243,10 +217,8 @@ def _is_sensitive(filename: str, fullpath: str = "") -> str:
             return "Y"
     return ""
 
-
 def _provider(bucket_type: str) -> str:
     return PROVIDER.get((bucket_type or "").lower(), bucket_type or "unknown")
-
 
 def process(domain: str, outdir, command_log,
             company: str = "", api_key: str = "",
@@ -256,13 +228,13 @@ def process(domain: str, outdir, command_log,
     """Run GHW enumeration for a domain. Writes raw JSON + cleaned CSVs.
     Returns the buckets CSV path (or None).
 
-    tier: low/medium/high/max — maps to concrete API behavior (regex search,
+    tier: low/medium/high/max, maps to concrete API behavior (regex search,
     result caps, sorting). Defaults to low (free); unattended runs don't assume
     paid features. See TIERS.
     """
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    _ghw_start = _ghw_call_count  # snapshot so we record only THIS domain's calls
+    _ghw_start = _ghw_call_count
     safe = domain.replace("/", "_")
 
     ts = tier_settings(tier)
@@ -270,10 +242,9 @@ def process(domain: str, outdir, command_log,
 
     api_key = api_key or os.getenv("GRAYHAT_API_KEY", "")
     if not api_key:
-        print("[grayhat] no API key (grayhat_api_key / GRAYHAT_API_KEY) — skipping")
+        print("[grayhat] no API key (grayhat_api_key / GRAYHAT_API_KEY), skipping")
         return None
 
-    # build the keyword set: domain, its base name, company, harvested hostnames
     keywords: list[str] = []
     keywords.append(domain)
     base = domain.split(".")[0]
@@ -283,7 +254,6 @@ def process(domain: str, outdir, command_log,
         keywords.append(company)
     harvested = harvest_storage_hostnames(outdir)
     keywords.extend(harvested)
-    # dedupe, preserve order, then CAP by tier (conserve searches on low tiers)
     seen, kw = set(), []
     for k in keywords:
         kl = k.strip().lower()
@@ -305,7 +275,6 @@ def process(domain: str, outdir, command_log,
     if harvested:
         print(f"[grayhat] (incl. {len(harvested)} bucket name(s) harvested from recon)")
 
-    # --- 1) collect buckets across all keywords (cache-aware) ---
     buckets_by_url: dict[str, dict] = {}
     raw_buckets: list[dict] = []
     for k in kw:
@@ -327,12 +296,9 @@ def process(domain: str, outdir, command_log,
                 buckets_by_url[url] = b
     _save_cache(outdir, cache)
 
-    # --- 2) pull files per bucket (tier-capped), plus regex sensitive search ---
     from .sensitive_patterns import categorize, SENSITIVE_REGEXES
 
     file_cap = ts["file_cap"]
-    # Volume prompt: if the buckets collectively hold a lot of files, ask before
-    # pulling everything — but ALWAYS keep sensitive-flagged files regardless.
     total_available = sum(
         (b.get("num_files", b.get("files_count", 0)) or 0)
         for b in buckets_by_url.values())
@@ -345,7 +311,7 @@ def process(domain: str, outdir, command_log,
                         "[a/S]: ").strip().lower()
         except EOFError:
             ans = "s"
-        sensitive_only = (ans != "a")   # default to sensitive-only (safer/cheaper)
+        sensitive_only = (ans != "a")
         print(f"[grayhat] pulling {'sensitive-flagged only' if sensitive_only else 'all'} files")
 
     raw_files: list[dict] = []
@@ -360,7 +326,6 @@ def process(domain: str, outdir, command_log,
             return
         seen_files.add(furl)
         cat = categorize(fn, fp)
-        # if sensitive_only, skip non-sensitive files (but always keep flagged)
         if sensitive_only and not cat:
             return
         files_rows.append({
@@ -387,11 +352,6 @@ def process(domain: str, outdir, command_log,
             print(f"[grayhat] {url}: listed {len(files)} of {total} files "
                   f"(tier '{tier}' cap; full contents at the bucket URL)")
 
-    # --- regex sensitive-file search (Premium+ ONLY) ---
-    # GrayHat gates regex search behind Premium+ packages. A key on a lower tier
-    # gets 401 on EVERY regex call. Rather than spray one error per pattern, we
-    # detect the first 401, explain it once, and skip the whole regex phase (the
-    # keyword searches above already ran and don't need Premium+).
     if ts["regex"]:
         print(f"[grayhat] tier '{tier}': running {len(SENSITIVE_REGEXES)} "
               f"regex sensitive-file searches (best-shot-first)")
@@ -407,35 +367,29 @@ def process(domain: str, outdir, command_log,
                 except requests.HTTPError as e:
                     status = getattr(e.response, "status_code", None)
                     if status == 401:
-                        # tier doesn't include regex search — stop the whole phase
                         print("[grayhat] regex search is a GrayHat Premium+ feature "
                               "and this API key's plan doesn't include it (401). "
-                              "Skipping the regex sensitive-file phase — keyword "
+                              "Skipping the regex sensitive-file phase, keyword "
                               "results above are unaffected.")
                         regex_unauthorized = True
                         break
-                    # any other HTTP error: note this one, try the next pattern
                     print(f"[grayhat] regex '{rgx}' failed: {e}")
                     continue
                 cache[ckey] = found
             raw_files.extend(found)
             for f in found:
-                # regex hits aren't bucket-scoped; label provider from the file
                 _record(f, f.get("bucket", ""), _provider(f.get("type", "")))
         if not regex_unauthorized:
             _save_cache(outdir, cache)
 
-    # best-shot-first: sort so sensitive-flagged files surface at the top
     if ts["sort"]:
         files_rows.sort(key=lambda r: (0 if r["sensitive"] else 1,
                                        r.get("category", "")))
 
-    # --- write raw JSON (full audit) ---
     raw_path = outdir / f"grayhat_{safe}.raw.json"
     raw_path.write_text(json.dumps(
         {"keywords": kw, "buckets": raw_buckets, "files": raw_files}, indent=2))
 
-    # --- write cleaned buckets CSV (every bucket, uncapped) ---
     import csv
     buckets_csv = outdir / f"grayhat_{safe}.buckets.csv"
     with open(buckets_csv, "w", newline="", encoding="utf-8") as fh:
@@ -448,7 +402,6 @@ def process(domain: str, outdir, command_log,
                         b.get("num_files", b.get("files_count", "")),
                         b.get("first_discovered", "")])
 
-    # --- write cleaned files CSV (capped per bucket) ---
     files_csv = outdir / f"grayhat_{safe}.files.csv"
     with open(files_csv, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
@@ -466,9 +419,6 @@ def process(domain: str, outdir, command_log,
     print(f"    buckets -> {buckets_csv}")
     print(f"    files   -> {files_csv}")
 
-    # record GrayHat usage: count of live API searches actually made this run
-    # (cache hits don't re-spend — part D). GrayHat bills by subscription/usage
-    # rather than per-credit, so this is an estimated call count for the report.
     if ledger is not None:
         calls = _ghw_call_count - _ghw_start
         if calls:

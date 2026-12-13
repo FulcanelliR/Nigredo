@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-js_harvest.py — External JavaScript discovery, fetch, and save for FunnelWeb.
+js_harvest.py, External JavaScript discovery, fetch, and save for FunnelWeb.
 
 Phase A of the FunnelWeb secrets/analysis upgrade. The crawler only ever saw
 rendered HTML, so secrets and endpoints hiding in linked .js files were missed.
@@ -41,18 +41,14 @@ from urllib.parse import urlparse, urljoin
 try:
     import aiohttp
     import aiofiles
-except ImportError:  # allows import for unit tests without the deps present
+except ImportError:
     aiohttp = None
     aiofiles = None
-
-
-# ---- JS URL discovery ----
 
 _SCRIPT_SRC_RE = re.compile(
     r"""<script[^>]*\bsrc\s*=\s*["']([^"']+)["']""",
     re.IGNORECASE,
 )
-
 
 def discover_js_urls(html_content: str, base_url: str) -> list[str]:
     """Extract and resolve every <script src> URL from a page's HTML.
@@ -83,16 +79,13 @@ def discover_js_urls(html_content: str, base_url: str) -> list[str]:
             resolved = f"{scheme}://{parsed.netloc}{src}"
         else:
             resolved = urljoin(base_url, src)
-        # only http(s) JS
         if not resolved.startswith(("http://", "https://")):
             continue
-        # normalize: drop fragments
         resolved = resolved.split("#", 1)[0]
         if resolved not in seen:
             seen.add(resolved)
             out.append(resolved)
     return out
-
 
 def _safe_js_filename(url: str) -> str:
     """Build a filesystem-safe filename for a JS URL, keeping it recognizable
@@ -104,11 +97,9 @@ def _safe_js_filename(url: str) -> str:
     safe = "".join(c for c in base if c.isalnum() or c in "._-")
     if not safe or safe in (".js",):
         safe = "script.js"
-    # short hash of the full URL for uniqueness (different paths, same basename)
     h = hashlib.sha1(url.encode("utf-8", "replace")).hexdigest()[:8]
     name, ext = os.path.splitext(safe)
     return f"{name}.{h}{ext}"
-
 
 @dataclass
 class JSFile:
@@ -131,7 +122,6 @@ class JSFile:
         return [["JavaScript", os.path.basename(self.local_path) or self.url,
                  self.url, self.local_path, note]]
 
-
 class JSHarvester:
     """Fetches and saves unique JS files, tracking provenance.
 
@@ -152,10 +142,9 @@ class JSHarvester:
         self.js_dir.mkdir(parents=True, exist_ok=True)
         self.rate_delay = rate_delay
         self.proxy = proxy or None
-        # optional callable(netloc)->bool so we can tag first/third-party JS
         self.is_target_domain = is_target_domain
-        self.files: dict[str, JSFile] = {}       # url -> JSFile
-        self._hashes: dict[str, str] = {}        # sha256 -> first url (content dedupe)
+        self.files: dict[str, JSFile] = {}
+        self._hashes: dict[str, str] = {}
         self._lock = asyncio.Lock()
 
     def note_urls(self, js_urls, referring_page: str) -> None:
@@ -204,7 +193,6 @@ class JSHarvester:
             return
 
         digest = hashlib.sha256(body).hexdigest()
-        # content-level dedupe: if we already saved identical bytes, point to it
         async with self._lock:
             if digest in self._hashes:
                 twin_url = self._hashes[digest]

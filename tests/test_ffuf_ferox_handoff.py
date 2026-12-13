@@ -1,5 +1,5 @@
 """Regression: ffuf matches a wide status set (200,204,301,302,307,308,401,403,
-405,500) but pure redirects (3xx) are signposts, not resources — recursing into
+405,500) but pure redirects (3xx) are signposts, not resources, recursing into
 them with feroxbuster re-walks ground the redirect target already covers. The
 ffuf->feroxbuster hand-off (_extract_hits) now keeps only recurse-worthy codes
 (200,204,401,403,405,500) and drops redirects, trimming feroxbuster's workload
@@ -12,13 +12,11 @@ from pathlib import Path
 
 import prima_materia.ffuf_tool as F
 
-
 def _mk(results):
     d = Path(tempfile.mkdtemp())
     j = d / "ffuf_x.json"
     j.write_text(json.dumps({"results": results}))
     return j
-
 
 def test_redirects_dropped_real_codes_kept():
     j = _mk([
@@ -38,23 +36,20 @@ def test_redirects_dropped_real_codes_kept():
     assert tails == {"admin", "empty", "login", "secret", "api", "err"}
     assert not any(t.startswith("r3") for t in tails), "a redirect leaked through"
 
-
 def test_missing_or_bad_status_fails_open():
     j = _mk([
-        {"url": "https://h/nostatus"},                 # no status key
-        {"url": "https://h/badstatus", "status": "x"},  # unparseable
+        {"url": "https://h/nostatus"},
+        {"url": "https://h/badstatus", "status": "x"},
     ])
     hits = F._extract_hits(j)
     tails = {u.rsplit("/", 1)[-1] for u in hits}
     assert tails == {"nostatus", "badstatus"}, "fail-open dropped a hit"
-
 
 def test_recurse_codes_constant_has_no_redirects():
     for code in (301, 302, 303, 307, 308):
         assert code not in F._FEROX_RECURSE_CODES
     for code in (200, 204, 401, 403, 405, 500):
         assert code in F._FEROX_RECURSE_CODES
-
 
 if __name__ == "__main__":
     test_redirects_dropped_real_codes_kept()

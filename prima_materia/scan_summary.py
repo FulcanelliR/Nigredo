@@ -2,7 +2,7 @@
 
 Builds a triage worktop: one row per IP:port (never collapsed), showing service,
 banner, and resolved URL, plus tallies of what nuclei and testssl flagged for
-that host/endpoint — so you can see at a glance which hosts need a second look
+that host/endpoint, so you can see at a glance which hosts need a second look
 at which scan.
 
 Columns (left to right):
@@ -36,8 +36,6 @@ BODY_FONT = Font(name=FONT, size=FONT_SIZE)
 
 NUCLEI_SEVERITIES = ["critical", "high", "medium", "low"]
 
-# testssl vuln id (as it appears in the JSON 'id' field) -> column label.
-# testssl uses these stable ids in its findings.
 TESTSSL_VULNS = [
     ("cert_expirationStatus", "Expired Cert"),
     ("cert_selfSigned", "Self-Signed"),
@@ -57,11 +55,9 @@ TESTSSL_VULNS = [
     ("TLS1", "TLS1.0"),
 ]
 
-
 def _banner(svc: dict) -> str:
     bits = [svc.get("product", ""), svc.get("version", ""), svc.get("extrainfo", "")]
     return " ".join(b for b in bits if b).strip()
-
 
 def _is_iis(svc: dict) -> str:
     """Y if nmap's data indicates IIS (product, cpe, or ostype). High-value flag
@@ -74,7 +70,6 @@ def _is_iis(svc: dict) -> str:
         return "Y"
     return ""
 
-
 def load_hosts(outdir: Path) -> list[dict]:
     """Flatten results.json into per-IP:port rows with HVT fields."""
     rj = outdir / "results.json"
@@ -83,7 +78,6 @@ def load_hosts(outdir: Path) -> list[dict]:
     data = json.loads(rj.read_text())
     rows = []
     for addr, info in data.items():
-        # host-level OS, used as fallback when the service has no ostype
         host_os = ""
         if info.get("os_matches"):
             host_os = info["os_matches"][0]
@@ -97,7 +91,6 @@ def load_hosts(outdir: Path) -> list[dict]:
                 "service": svc.get("service", ""),
                 "banner": _banner(svc),
                 "resolved_url": svc.get("resolved_url", ""),
-                # HVT fields
                 "os": os_field,
                 "cpe": cpe,
                 "tunnel": svc.get("tunnel", ""),
@@ -107,7 +100,6 @@ def load_hosts(outdir: Path) -> list[dict]:
             })
     rows.sort(key=lambda r: (r["ip"], r["port"]))
     return rows
-
 
 def nuclei_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
     """Map (host, port) -> {severity: count} from nuclei.jsonl."""
@@ -126,7 +118,6 @@ def nuclei_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
         sev = (obj.get("info", {}) or {}).get("severity", "").lower()
         if sev not in NUCLEI_SEVERITIES:
             continue
-        # locate the matched host:port
         matched = obj.get("matched-at") or obj.get("host") or obj.get("matched_at") or ""
         host, port = _host_port_from_target(matched)
         if not host:
@@ -135,7 +126,6 @@ def nuclei_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
         tally.setdefault(key, {s: 0 for s in NUCLEI_SEVERITIES})
         tally[key][sev] += 1
     return tally
-
 
 def _host_port_from_target(target: str) -> tuple[str, int]:
     """Extract (host, port) from a nuclei matched-at value (URL or host:port)."""
@@ -147,19 +137,15 @@ def _host_port_from_target(target: str) -> tuple[str, int]:
         host = p.hostname or ""
         port = p.port or (443 if p.scheme == "https" else 80)
         return (host, int(port))
-    # host:port form
     m = re.match(r"^([^:/\s]+):(\d+)", t)
     if m:
         return (m.group(1), int(m.group(2)))
     return (t, 0)
 
-
 def testssl_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
     """Map (host, port) -> {vuln_label: count} from testssl_*.json files."""
     tally: dict[tuple[str, int], dict[str, int]] = {}
     id_to_label = dict(TESTSSL_VULNS)
-    # host:port come from the FILENAME; findings come from the flat CSV (preferred)
-    # or the pretty-JSON. iter_testssl_endpoints handles source selection + nesting.
     for _endpoint, host, port_s, findings in iter_testssl_endpoints(outdir):
         try:
             port = int(port_s)
@@ -172,15 +158,10 @@ def testssl_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
             if not label:
                 continue
             finding_txt = (entry.get("finding", "") or "")
-            # cert fields: judged by their finding text
             if label in ("Expired Cert", "Self-Signed", "Chain Trust"):
                 if not _cert_is_problem(label, finding_txt):
                     continue
             else:
-                # protocol/vuln tests: count only if the finding indicates a problem.
-                # testssl says "VULNERABLE", "offered" (for deprecated protocols),
-                # or carries a HIGH/MEDIUM/CRITICAL severity. "not vulnerable" /
-                # "not offered" / OK severity => not an issue.
                 if not _vuln_is_problem(sev, finding_txt):
                     continue
             key = (host, port)
@@ -188,17 +169,13 @@ def testssl_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
             tally[key][label] = tally[key].get(label, 0) + 1
     return tally
 
-
 def _vuln_is_problem(severity: str, finding: str) -> bool:
     f = (finding or "").lower()
-    # explicit negatives win
     if "not vulnerable" in f or "not offered" in f or "not present" in f:
         return False
     if "vulnerable" in f or "offered" in f:
         return True
-    # fall back to severity for findings without clear text
     return severity in ("HIGH", "MEDIUM", "CRITICAL")
-
 
 def _iter_findings(obj):
     """Yield finding dicts from testssl JSON, tolerating nesting."""
@@ -212,7 +189,6 @@ def _iter_findings(obj):
             for v in obj.values():
                 if isinstance(v, (list, dict)):
                     yield from _iter_findings(v)
-
 
 def parse_testssl_csv(path) -> list[dict]:
     """Parse a testssl.sh --csvfile (the flat, one-row-per-finding format).
@@ -231,7 +207,6 @@ def parse_testssl_csv(path) -> list[dict]:
             for row in _csv.reader(fh):
                 if not row or len(row) < 5:
                     continue
-                # tolerate (and skip) a header row: id,"fqdn/ip",port,severity,...
                 if row[0].strip().lower() == "id" and "fqdn" in row[1].lower():
                     continue
                 out.append({
@@ -247,11 +222,10 @@ def parse_testssl_csv(path) -> list[dict]:
         return out
     return out
 
-
 def _testssl_output_files(outdir) -> dict:
     """All testssl output files (csv + json), top-level AND nested, keyed by the
     endpoint stem (host_port). The flat CSV (--csvfile) wins over pretty-JSON when
-    an endpoint has both — it ingests far more cleanly."""
+    an endpoint has both, it ingests far more cleanly."""
     outdir = Path(outdir)
     by_stem: dict[str, Path] = {}
 
@@ -265,7 +239,6 @@ def _testssl_output_files(outdir) -> dict:
         for p in list(outdir.glob(pat)) + list(outdir.rglob(pat)):
             _consider(p)
     return by_stem
-
 
 def iter_testssl_endpoints(outdir):
     """Yield (endpoint, host, port, findings) per testssl endpoint, preferring the
@@ -291,29 +264,19 @@ def iter_testssl_endpoints(outdir):
             findings = list(_iter_findings(base))
         yield endpoint, host, port_s, findings
 
-
-# Protocol-version ids whose suffixed forms are DIFFERENT protocols, so they must
-# match EXACTLY — never prefix-match. Without this, "TLS1" (TLS 1.0) prefix-matches
-# testssl's "TLS1_1"/"TLS1_2"/"TLS1_3", so a modern host offering TLS 1.2/1.3 gets a
-# false TLS1.0 count in the Scan Summary matrix.
 _EXACT_ONLY_VULN_IDS = {"SSLv2", "SSLv3", "TLS1"}
-
 
 def _match_vuln_label(fid: str, id_to_label: dict) -> str:
     if not fid:
         return ""
-    # exact id match first
     if fid in id_to_label:
         return id_to_label[fid]
-    # prefix/substring match (testssl ids sometimes carry suffixes) — but skip the
-    # protocol-version ids, which must match exactly (caught by the check above).
     for vid, label in id_to_label.items():
         if vid in _EXACT_ONLY_VULN_IDS:
             continue
         if fid.startswith(vid) or vid.lower() in fid.lower():
             return label
     return ""
-
 
 def _cert_is_problem(label: str, finding: str) -> bool:
     f = (finding or "").lower()
@@ -326,15 +289,13 @@ def _cert_is_problem(label: str, finding: str) -> bool:
                 or "chain of trust" in f and "ok" not in f)
     return False
 
-
 def sns_flags(outdir: Path) -> dict[tuple[str, int], bool]:
     """Map (host, port) -> True if SNS reported the endpoint vulnerable.
     Parses sns_<host>_<port>.txt; vulnerability is signaled by a VULNERABLE line
     (check mode prints '[VULNERABLE-<METHOD>] <url>')."""
     flags: dict[tuple[str, int], bool] = {}
     for sf in glob.glob(str(outdir / "sns_*.txt")):
-        name = Path(sf).stem[len("sns_"):]   # host_port
-        # split on the last underscore to recover host and port
+        name = Path(sf).stem[len("sns_"):]
         if "_" not in name:
             continue
         host, _, port_s = name.rpartition("_")
@@ -349,7 +310,6 @@ def sns_flags(outdir: Path) -> dict[tuple[str, int], bool]:
         vulnerable = "VULNERABLE" in text.upper() and "NOT VULNERABLE" not in text.upper()
         flags[(host, port)] = vulnerable
     return flags
-
 
 def feroxbuster_findings(outdir: Path) -> list[dict]:
     """Parse feroxbuster JSON-lines output into findings rows.
@@ -378,14 +338,12 @@ def feroxbuster_findings(outdir: Path) -> list[dict]:
             if status not in INFORMATIVE:
                 continue
             url = obj.get("url", "")
-            # redirect Location, if present
             location = ""
             headers = obj.get("headers", {}) or {}
             for k, v in headers.items():
                 if k.lower() == "location":
                     location = v
                     break
-            # flag a redirect that points somewhere off the current path/host
             redirect_flag = ""
             if location and 300 <= status < 400:
                 redirect_flag = _redirect_note(url, location)
@@ -405,7 +363,6 @@ def feroxbuster_findings(outdir: Path) -> list[dict]:
     findings.sort(key=lambda f: (f["status"], f["url"]))
     return findings
 
-
 def _redirect_note(url: str, location: str) -> str:
     """Describe a redirect: off-host (leaves the domain) or to an auth/login area."""
     from urllib.parse import urljoin
@@ -420,11 +377,10 @@ def _redirect_note(url: str, location: str) -> str:
         return "redirect to auth/private area"
     return "redirect (same host)"
 
-
 def feroxbuster_403_hotspots(outdir: Path) -> list[dict]:
     """Tally 403 (Forbidden) responses per PARENT DIRECTORY from BOTH feroxbuster
     and ffuf JSON output. Directories with many 403s are candidates for manual
-    bypass testing (they're often protected areas that exist but block access) —
+    bypass testing (they're often protected areas that exist but block access) , 
     and they're the pattern that trips --auto-bail, so surfacing them turns 'gave
     up here' into 'these spots are interesting, look closer'.
 
@@ -448,7 +404,6 @@ def feroxbuster_403_hotspots(outdir: Path) -> list[dict]:
         counts[dirkey] = counts.get(dirkey, 0) + 1
         examples.setdefault(dirkey, url)
 
-    # feroxbuster: newline-delimited JSON, type=response, status=403
     for jf in sorted(glob.glob(str(outdir / "feroxbuster_*.json"))):
         for line in Path(jf).read_text(errors="replace").splitlines():
             line = line.strip()
@@ -461,7 +416,6 @@ def feroxbuster_403_hotspots(outdir: Path) -> list[dict]:
             if obj.get("type") == "response" and obj.get("status") == 403:
                 _tally(obj.get("url", ""))
 
-    # ffuf: single JSON doc, results[].status == 403
     for jf in sorted(glob.glob(str(outdir / "ffuf_*.json"))):
         try:
             data = json.loads(Path(jf).read_text(errors="replace"))
@@ -475,7 +429,6 @@ def feroxbuster_403_hotspots(outdir: Path) -> list[dict]:
             for d, c in counts.items()]
     rows.sort(key=lambda r: (-r["count_403"], r["directory"]))
     return rows
-
 
 def add_nomore403_sheet(wb, outdir):
     """Add a '403 Bypasses' sheet from nomore403 results: access-control
@@ -491,7 +444,7 @@ def add_nomore403_sheet(wb, outdir):
     if not findings:
         return None
     ws = wb.create_sheet("403 Bypasses")
-    ws.sheet_properties.tabColor = "B91C1C"   # red: these are high-value
+    ws.sheet_properties.tabColor = "B91C1C"
     headers = ["URL", "Transition", "Score", "Technique", "Payload/Item",
                "Why", "Replay (curl)"]
     for c, name in enumerate(headers, 1):
@@ -509,10 +462,9 @@ def add_nomore403_sheet(wb, outdir):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
 
-
 def add_shodan_sheet(wb, outdir):
     """Add a 'Shodan (passive)' sheet from the enrichment CSV. Passive ports/
-    CVEs/CPEs per target IP — cross-reference against nmap. Only if data exists."""
+    CVEs/CPEs per target IP, cross-reference against nmap. Only if data exists."""
     outdir = Path(outdir)
     csv_path = outdir / "shodan_enrichment.csv"
     if not csv_path.is_file():
@@ -537,7 +489,6 @@ def add_shodan_sheet(wb, outdir):
     ws.freeze_panes = "A2"
     for r in rows:
         ws.append(r)
-        # flag rows that carry a CVE (column index 3)
         if len(r) >= 3 and r[2].strip():
             for cell in ws[ws.max_row]:
                 cell.font = Font(name=FONT, size=FONT_SIZE, bold=True, color="B91C1C")
@@ -549,7 +500,6 @@ def add_shodan_sheet(wb, outdir):
                  (7, 20), (8, 12), (9, 30), (10, 12)):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
-
 
 def add_takeover_sheet(wb, outdir):
     """Add a 'Subdomain Takeovers' sheet from the nuclei takeover passes. Only
@@ -563,7 +513,7 @@ def add_takeover_sheet(wb, outdir):
     if not findings:
         return None
     ws = wb.create_sheet("Subdomain Takeovers")
-    ws.sheet_properties.tabColor = "B91C1C"   # red: high-value
+    ws.sheet_properties.tabColor = "B91C1C"
     headers = ["Subdomain", "Service", "Template", "Severity", "Matched At"]
     for c, name in enumerate(headers, 1):
         cell = ws.cell(row=1, column=c, value=name)
@@ -579,7 +529,6 @@ def add_takeover_sheet(wb, outdir):
     for c, w in ((1, 40), (2, 26), (3, 30), (4, 12), (5, 50)):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
-
 
 def add_httpx_sheet(wb, outdir):
     """Raw httpx output tab: url, status, title, webserver, tech, cdn."""
@@ -609,7 +558,6 @@ def add_httpx_sheet(wb, outdir):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
 
-
 def _raw_lines_sheet(wb, outdir, filename, sheetname, header):
     """Generic: dump a raw one-URL-per-line file into its own tab."""
     outdir = Path(outdir)
@@ -632,21 +580,18 @@ def _raw_lines_sheet(wb, outdir, filename, sheetname, header):
     ws.column_dimensions["A"].width = 90
     return ws
 
-
 def add_katana_sheet(wb, outdir):
     """Raw katana crawl output tab."""
     return _raw_lines_sheet(wb, outdir, "katana_output.txt", "katana",
                             "Crawled URL (katana)")
-
 
 def add_gau_sheet(wb, outdir):
     """Raw gau historical-URL output tab."""
     return _raw_lines_sheet(wb, outdir, "gau_output.txt", "gau",
                             "Historical URL (gau)")
 
-
 def add_feroxbuster_403_hotspots_sheet(wb, outdir):
-    """Add a '403 Hotspots' sheet: directories ranked by 403 count — manual
+    """Add a '403 Hotspots' sheet: directories ranked by 403 count, manual
     bypass-testing candidates. Only added if there are 403s to report."""
     outdir = Path(outdir)
     hotspots = feroxbuster_403_hotspots(outdir)
@@ -661,7 +606,7 @@ def add_feroxbuster_403_hotspots_sheet(wb, outdir):
         cell.alignment = Alignment(horizontal="left", vertical="center")
     ws.freeze_panes = "A2"
     for h in hotspots:
-        note = ("heavy 403s — candidate for manual bypass testing"
+        note = ("heavy 403s, candidate for manual bypass testing"
                 if h["count_403"] >= 10 else "")
         ws.append([h["directory"], h["count_403"], h["example"], note])
     for rrow in ws.iter_rows(min_row=2):
@@ -670,7 +615,6 @@ def add_feroxbuster_403_hotspots_sheet(wb, outdir):
     for c, w in ((1, 60), (2, 11), (3, 60), (4, 44)):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
-
 
 def add_feroxbuster_sheet(wb, outdir):
     """Add a 'Feroxbuster' findings sheet: informative responses + redirects."""
@@ -695,7 +639,6 @@ def add_feroxbuster_sheet(wb, outdir):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
 
-
 def sshaudit_findings(outdir: Path) -> list[dict]:
     """Parse ssh-audit JSON files into recommendation rows.
 
@@ -710,7 +653,6 @@ def sshaudit_findings(outdir: Path) -> list[dict]:
             data = json.loads(Path(jf).read_text())
         except (json.JSONDecodeError, FileNotFoundError):
             continue
-        # endpoint from the 'target' field if present, else from filename
         endpoint = ""
         if isinstance(data, dict):
             endpoint = data.get("target", "") or ""
@@ -721,7 +663,6 @@ def sshaudit_findings(outdir: Path) -> list[dict]:
         if recs:
             rows.extend(_flatten_recs(endpoint, recs))
 
-        # CVEs are worth surfacing alongside recommendations
         cves = data.get("cves") if isinstance(data, dict) else None
         if isinstance(cves, list):
             for c in cves:
@@ -732,7 +673,6 @@ def sshaudit_findings(outdir: Path) -> list[dict]:
                         "note": f"CVSS {c.get('cvssv2','?')}: {c.get('description','')}",
                     })
     return rows
-
 
 def _flatten_recs(endpoint: str, recs) -> list[dict]:
     """Flatten ssh-audit recommendations into rows, tolerant of shape.
@@ -747,11 +687,9 @@ def _flatten_recs(endpoint: str, recs) -> list[dict]:
     def walk(node, severity, action):
         if isinstance(node, dict):
             for k, v in node.items():
-                # action keys
                 if k in ("del", "add", "chg"):
                     walk(v, severity, {"del": "remove", "add": "append",
                                        "chg": "change"}[k])
-                # alg-type keys
                 elif k in ("kex", "key", "enc", "mac"):
                     if isinstance(v, dict):
                         for alg, notes in v.items():
@@ -773,12 +711,10 @@ def _flatten_recs(endpoint: str, recs) -> list[dict]:
                                         "alg_type": k, "algorithm": str(alg),
                                         "note": f"[{severity}]" if severity else ""})
                 else:
-                    # severity level or nested container
                     walk(v, k if k in ("critical", "warning", "informational") else severity, action)
 
     walk(recs, "", "")
     return out
-
 
 def add_sshaudit_sheet(wb, outdir):
     """SSH-Audit sheet: hosts with SSH (port 22) open listed at the TOP, then the
@@ -787,7 +723,6 @@ def add_sshaudit_sheet(wb, outdir):
     rows = sshaudit_findings(outdir)
     ws = wb.create_sheet("SSH-Audit")
 
-    # --- top block: targets with SSH open (from results.json + Nessus) ---
     ssh_hosts = set()
     try:
         for r in (load_hosts(outdir) if (outdir / "results.json").exists() else []):
@@ -808,7 +743,7 @@ def add_sshaudit_sheet(wb, outdir):
     else:
         ws.cell(row=r_i, column=1, value="(none detected from scan data)").font = BODY_FONT
         r_i += 1
-    r_i += 2   # blank rows before the raw audit block
+    r_i += 2
 
     headers = ["Endpoint", "Action", "Algorithm Type", "Algorithm", "Note"]
     for c, name in enumerate(headers, 1):
@@ -829,21 +764,13 @@ def add_sshaudit_sheet(wb, outdir):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
 
-
 def add_subdomain_inventory_sheet(wb, outdir):
     """Subdomain Enumeration (Raw): the full, unfiltered subdomain list exactly as
-    the enumeration (subfinder/subdomains) produced it — every host discovered,
+    the enumeration (subfinder/subdomains) produced it, every host discovered,
     no collapsing. The concise CNAME-preferred view lives in its own sheet; this
     is the complete raw record for reference/audit."""
     from pathlib import Path
     outdir = Path(outdir)
-    # Collect from every raw enumeration artifact. subfinder writes
-    # `subdomains_<domain>.subfinder.txt` (bare names, one per line — the actual
-    # filename, NOT `subfinder_*.txt`); the resolve chain writes
-    # `subdomains_<domain>.raw.txt` (bare names) and `.raw.csv`
-    # (subdomain,type,value rows). We dedup on the HOSTNAME only, so the same
-    # name appearing as a bare line in one file and a CSV row in another collapses
-    # to a single entry instead of showing twice.
     lines = []
     raw_candidates = (list(outdir.glob("subdomains_*.subfinder.txt"))
                       + list(outdir.glob("subdomains_*.raw.txt"))
@@ -857,8 +784,6 @@ def add_subdomain_inventory_sheet(wb, outdir):
                 if not s:
                     continue
                 if is_csv:
-                    # rows are `subdomain,type,value`; take the hostname column
-                    # and skip the header row.
                     host = s.split(",", 1)[0].strip().lower()
                     if not host or host == "subdomain":
                         continue
@@ -872,7 +797,7 @@ def add_subdomain_inventory_sheet(wb, outdir):
     if not lines:
         return
     ws = wb.create_sheet("Subdomains (Raw)")
-    hdr = ws.cell(row=1, column=1, value="Subdomain (raw enumeration — full list)")
+    hdr = ws.cell(row=1, column=1, value="Subdomain (raw enumeration, full list)")
     hdr.font = HEADER_FONT
     hdr.fill = HEADER_FILL
     for i, ln in enumerate(sorted(lines), start=2):
@@ -880,14 +805,13 @@ def add_subdomain_inventory_sheet(wb, outdir):
     ws.column_dimensions["A"].width = 60
     ws.freeze_panes = "A2"
 
-
 def add_nessus_vs_nmap_sheet(wb, nmap_results: dict, nessus_rich: dict,
                              nessus_used: bool):
     """Side-by-side Nessus vs nmap per IP:port for at-a-glance validation.
 
     States in the Nessus columns:
       - real data  : Nessus saw this port
-      - 'NEW!!!'   : nmap found it, Nessus (which ran) did NOT — investigate
+      - 'NEW!!!'   : nmap found it, Nessus (which ran) did NOT, investigate
       - 'N'        : no Nessus file was used for this run at all
       - blank      : n/a
     """
@@ -901,7 +825,6 @@ def add_nessus_vs_nmap_sheet(wb, nmap_results: dict, nessus_rich: dict,
         cell.fill = HEADER_FILL
         cell.alignment = Alignment(horizontal="left", vertical="center")
 
-    # nmap side: (ip,port) -> (fqdns, service)
     nmap_ports = {}
     for ip, info in (nmap_results or {}).items():
         fqdns = ", ".join(info.get("hostnames", []) or [])
@@ -915,7 +838,6 @@ def add_nessus_vs_nmap_sheet(wb, nmap_results: dict, nessus_rich: dict,
                 continue
             nmap_ports[(ip, port)] = (fqdns, svc_by_port.get(port, ""))
 
-    # nessus side: (ip,port) -> (host, port_details)
     nessus_ports = {}
     for ip, h in (nessus_rich or {}).items():
         for (proto, port), pd in h.get("ports", {}).items():
@@ -927,7 +849,6 @@ def add_nessus_vs_nmap_sheet(wb, nmap_results: dict, nessus_rich: dict,
     for (ip, port) in all_keys:
         in_nmap = (ip, port) in nmap_ports
         in_ness = (ip, port) in nessus_ports
-        # provenance marker: (Ns)(Ng) both, (Ns) nessus-only, (Ng) nigredo-only
         if in_nmap and in_ness:
             source = "(Ns)(Ng)"
         elif in_ness:
@@ -948,7 +869,6 @@ def add_nessus_vs_nmap_sheet(wb, nmap_results: dict, nessus_rich: dict,
             output = "\n".join(pd.get("outputs", []))
             cves = ", ".join(sorted(set(pd.get("cves", []))))
             cvss = ", ".join(sorted(set(pd.get("cvss3", []))))
-            # which validator(s) apply to this port's findings
             from .validation_map import parse_finding_line, validator_for
             vset = []
             for f in pd.get("findings", []):
@@ -974,10 +894,9 @@ def add_nessus_vs_nmap_sheet(wb, nmap_results: dict, nessus_rich: dict,
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
     ws.freeze_panes = "A2"
     for r in range(2, ws.max_row + 1):
-        for col in (8, 10):     # findings + plugin output wrap
+        for col in (8, 10):
             ws.cell(row=r, column=col).alignment = Alignment(
                 wrap_text=True, vertical="top")
-
 
 def add_severity_matrix_sheet(wb, nessus_rich: dict):
     """Host x severity counts (Low/Medium/High/Critical), like n2csv's matrix."""
@@ -1004,18 +923,16 @@ def add_severity_matrix_sheet(wb, nessus_rich: dict):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
     ws.freeze_panes = "A2"
 
-
 def build_live_url_list(web_probes) -> list[str]:
     """Unique, live, NON-redirecting web URLs (scheme://host:port) for manual
     review in Burp/ZAP via a proxy-enabled browser.
 
-    Includes anything that returned an HTTP response and is NOT a redirect —
+    Includes anything that returned an HTTP response and is NOT a redirect , 
     both IP forms and in-scope FQDN forms (each with its port). Excludes
     redirects entirely (origin and destination) and dead/refused endpoints.
     """
     urls, seen = [], set()
     for p in web_probes:
-        # must have actually resolved (got a scheme + status) and not be a redirect
         if not (p.scheme and p.status is not None):
             continue
         if p.is_redirect:
@@ -1025,7 +942,6 @@ def build_live_url_list(web_probes) -> list[str]:
             seen.add(u)
             urls.append(u)
     return sorted(urls)
-
 
 def add_live_urls_sheet(wb, urls: list[str]):
     """Add a 'Live URLs (Burp)' tab: one live, non-redirecting URL per row."""
@@ -1040,14 +956,12 @@ def add_live_urls_sheet(wb, urls: list[str]):
     ws.column_dimensions["A"].width = 60
     ws.freeze_panes = "A2"
 
-
 def build_web_hosts_at_a_glance(web_probes, outdir) -> list[str]:
     """Fold probe.py live URLs + httpx discovered URLs into ONE deduplicated
     list for the At a Glance view. Raw outputs stay on their own tabs; this is
     the merged actionable list. Dedup on the URL."""
     from pathlib import Path as _P
     seen, out = set(), []
-    # probe.py live, non-redirecting URLs
     for p in (web_probes or []):
         if not (p.scheme and p.status is not None) or p.is_redirect:
             continue
@@ -1055,7 +969,6 @@ def build_web_hosts_at_a_glance(web_probes, outdir) -> list[str]:
         if u and u not in seen:
             seen.add(u)
             out.append(u)
-    # httpx discovered URLs
     try:
         from .web_discovery import parse_httpx
         for r in parse_httpx(_P(outdir) / "httpx_output.jsonl"):
@@ -1066,7 +979,6 @@ def build_web_hosts_at_a_glance(web_probes, outdir) -> list[str]:
     except Exception:  # noqa: BLE001
         pass
     return sorted(out)
-
 
 def add_web_hosts_glance_sheet(wb, web_probes, outdir):
     """A single deduplicated 'Web Hosts (At a Glance)' tab folding probe + httpx.
@@ -1085,14 +997,13 @@ def add_web_hosts_glance_sheet(wb, web_probes, outdir):
     ws.freeze_panes = "A2"
     return ws
 
-
 def add_hosts_by_port_sheet(wb, outdir):
     """Add a 'Hosts by Port' sheet: for each open port (TCP block first ascending,
     then UDP ascending), list the in-scope hosts that had it open, grouped by IP.
 
-    Merges ALL sources that reported an open port — results.json (active scan +
+    Merges ALL sources that reported an open port, results.json (active scan +
     probes) and any .nessus files in the output dir (authoritative for the
-    engagement's scanned hosts). Not 'verified/final' — anything any tool saw open.
+    engagement's scanned hosts). Not 'verified/final', anything any tool saw open.
 
     Layout (one column, copy-paste friendly):
         Port 22/tcp
@@ -1125,7 +1036,6 @@ def add_hosts_by_port_sheet(wb, outdir):
             if f and str(f).strip() and str(f) != str(ip):
                 s.add(str(f).strip())
 
-    # source 1: results.json (active scan + probes; TCP)
     rj = outdir / "results.json"
     if rj.exists():
         try:
@@ -1138,9 +1048,6 @@ def add_hosts_by_port_sheet(wb, outdir):
         except (ValueError, OSError):
             pass
 
-    # source 2: Nessus files. Prefer the exact files chosen at the interview
-    # (stashed as nessus_files) so ALL of them are merged; fall back to scanning
-    # the output dir if none were stashed.
     try:
         from . import nessus_import
         nfiles = []
@@ -1154,9 +1061,6 @@ def add_hosts_by_port_sheet(wb, outdir):
         if nfiles:
             rich = (nessus_import.load_multi(nfiles) if len(nfiles) > 1
                     else nessus_import.load(nfiles[0]))
-            # NOTE: iterate the RICH parse — to_target_dict() drops the per-port
-            # 'ports' map (keeps only the open_ports csv string), so reading
-            # .get("ports") off it silently yielded zero Nessus ports.
             for ip, h in rich.items():
                 if not (h.get("ports") or {}):
                     continue
@@ -1181,7 +1085,7 @@ def add_hosts_by_port_sheet(wb, outdir):
         fqdnset_to_ips: dict[tuple, list] = {}
         bare_ips = []
         for ip, fqdns in ipmap.items():
-            fqdns = [f for f in (fqdns or []) if str(f).strip()]  # ignore blanks
+            fqdns = [f for f in (fqdns or []) if str(f).strip()]
             if fqdns:
                 fqdnset_to_ips.setdefault(tuple(sorted(fqdns)), []).append(ip)
             else:
@@ -1200,13 +1104,11 @@ def add_hosts_by_port_sheet(wb, outdir):
     for (proto, port) in tcp + udp:
         ws.cell(row=r, column=1, value=f"Port {port}/{proto}")
         ws.cell(row=r + 1, column=1, value=_fmt(port_map[(proto, port)]))
-        r += 4   # host row + 2 blank rows
+        r += 4
     ws.column_dimensions["A"].width = 160
 
-
-
 def add_targets_grid_sheet(wb, outdir):
-    """Analyst working grid — the External-Notebook 'Targets' page, populated.
+    """Analyst working grid, the External-Notebook 'Targets' page, populated.
     One row per host+port; first port shows Domain+IP, later ports blank those
     and just list the port (ascending). Multi-value cells stacked newline-sep
     with wrap so one click copies the whole list."""
@@ -1214,13 +1116,11 @@ def add_targets_grid_sheet(wb, outdir):
     from collections import defaultdict
     outdir = Path(outdir)
     rows = load_hosts(outdir) if (outdir / "results.json").exists() else []
-    # Item 7: nmap-confirmed ports + Nessus '?'-uncertain ports, for the
-    # false-positive tag (a '?' port confirmed by neither nmap nor shodan = bogus).
     nmap_ports = {(r.get("ip", ""), int(r.get("port", 0) or 0)) for r in (rows or [])}
     uncertain_ports = set()
-    nessus_cert_by: dict = {}   # "ip:port" -> [cert-related Nessus plugin names]
-    nessus_all_by: dict = {}    # B4: "ip:port" -> [ALL Nessus findings]
-    nessus_hsts_by: dict = {}   # B4: "ip:port" -> ["Missing"] when HSTS plugin fired
+    nessus_cert_by: dict = {}
+    nessus_all_by: dict = {}
+    nessus_hsts_by: dict = {}
     try:
         from . import nessus_import, runmode
         nfiles = list(runmode.answer("nessus_files", []) or []) or \
@@ -1231,7 +1131,6 @@ def add_targets_grid_sheet(wb, outdir):
             nessus_cert_by = _nessus_cert_by_hostport(rich)
             nessus_all_by = _nessus_all_by_hostport(rich)
             nessus_hsts_by = _nessus_hsts_by_hostport(rich)
-            # iterate the RICH parse — to_target_dict() drops the per-port map
             for ip, h in rich.items():
                 if not (h.get("ports") or {}):
                     continue
@@ -1260,14 +1159,6 @@ def add_targets_grid_sheet(wb, outdir):
     dirs_by, files_by = _ffuf_ferox_by_hostport(outdir)
     nuclei_by = _nuclei_by_hostport(outdir)
 
-    # C1: FQDN<->IP alias map. The per-hostport dicts above are keyed by the URL
-    # HOSTNAME (often an FQDN — ffuf/ferox/nuclei/testssl fuzz FQDN vhosts), but
-    # the grid rows are keyed by the nmap IP. Without this, FQDN-fuzzed hosts show
-    # blank Directories/Files/Nuclei/Certificate cells. Build ip -> {fqdns}.
-    # PRIMARY source (WebGet rework): results.tsv, WebGet's IP-keyed table where
-    # each row is `<ip>\t<fqdn1>\t<fqdn2>...` (its "first tab" — better FQDN<->IP
-    # assignment). FALLBACK: fqdn_resolve's fqdn_pairs.json (legacy / when WebGet
-    # didn't run). WebGet may tag names ptr=/sub= (with --tag); strip those.
     fqdn_by_ip = defaultdict(set)
     _rt = Path(outdir) / "results.tsv"
     if _rt.is_file():
@@ -1278,7 +1169,6 @@ def add_targets_grid_sheet(wb, outdir):
                     continue
                 _ip = _cols[0]
                 for _name in _cols[1:]:
-                    # strip optional ptr=/sub= tags and the NO_PTR marker
                     _n = _name.split("=", 1)[1] if _name.startswith(("ptr=", "sub=")) else _name
                     if _n and _n != "NO_PTR" and "." in _n:
                         fqdn_by_ip[_ip].add(_n)
@@ -1298,7 +1188,6 @@ def add_targets_grid_sheet(wb, outdir):
         except Exception:  # noqa: BLE001
             pass
 
-    # Item 7: honeypot IPs (full-scanned, but tagged so the analyst can strike them)
     honeypot_ips = set()
     try:
         _hp = Path(outdir) / "honeypots.txt"
@@ -1308,7 +1197,6 @@ def add_targets_grid_sheet(wb, outdir):
     except Exception:  # noqa: BLE001
         pass
 
-    # Item 7: shodan-confirmed ports (shodan_enrichment.csv: IP, Ports, ...)
     shodan_ports = set()
     try:
         import csv as _csv2
@@ -1337,7 +1225,7 @@ def add_targets_grid_sheet(wb, outdir):
         key = (ip, int(port))
         out = base
         if key in uncertain_ports and key not in nmap_ports and key not in shodan_ports:
-            out += " — falsepositive"
+            out += ", falsepositive"
         if ip in honeypot_ips:
             out += " [likely-filtered/honeypot]"
         return out
@@ -1415,16 +1303,13 @@ def add_targets_grid_sheet(wb, outdir):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     ws.freeze_panes = "A2"
 
-
-# Nessus plugin-ID map (operator-curated; keyword/family fallback covers the rest).
 _HSTS_IDS = {"142960"}
 _CERT_TLS_IDS = {"104743", "157288", "57582", "51192", "69551"}
-_NESSUS_FIND_RE = None  # compiled lazily below
-
+_NESSUS_FIND_RE = None
 
 def _nessus_all_by_hostport(rich: dict) -> dict:
     """B4: EVERY Nessus finding per ip:port as 'Plugin Name [pluginID]' (incl. the
-    cert + HSTS ones — intentional duplication with their dedicated columns)."""
+    cert + HSTS ones, intentional duplication with their dedicated columns)."""
     import re
     pat = re.compile(r"^\[[A-Z]+ (\d+)\]\s+-[^-]*-\s+(\d+)\s+(.*)$")
     out: dict = {}
@@ -1444,7 +1329,6 @@ def _nessus_all_by_hostport(rich: dict) -> dict:
                     bucket.append(label)
     return out
 
-
 def _nessus_hsts_by_hostport(rich: dict) -> dict:
     """B4: HSTS-missing per ip:port (plugin 142960 or 'HSTS' in the name)."""
     import re
@@ -1463,7 +1347,6 @@ def _nessus_hsts_by_hostport(rich: dict) -> dict:
                         out[key].append("Missing")
     return out
 
-
 def _nessus_cert_by_hostport(rich: dict) -> dict:
     """Cert/TLS findings per 'ip:port' for the Targets grid Certificate column.
     Covers cert-object issues (expiry, self-signed, cannot-be-trusted, chain) AND
@@ -1477,7 +1360,6 @@ def _nessus_cert_by_hostport(rich: dict) -> dict:
     _KW = ("certificate", "self-signed", "self signed", "ssl", "tls",
            "sweet32", "cipher", "poodle", "beast", "drown", "logjam",
            "freak", "rc4", "robot")
-    # finding string format: "[TCP 443] -High- 42873 SSL ... (SWEET32)"
     _pat = re.compile(r"^\[[A-Z]+ (\d+)\]\s+-[^-]*-\s+(\d+)\s+(.*)$")
     out: dict = {}
     for _ip, host in (rich or {}).items():
@@ -1498,10 +1380,8 @@ def _nessus_cert_by_hostport(rich: dict) -> dict:
                     bucket.append(label)
     return out
 
-
 def _testssl_issues_by_hostport(outdir):
     out = {}
-    # host:port from the FILENAME; findings from the flat CSV (preferred) or JSON.
     for _endpoint, host, port_s, findings in iter_testssl_endpoints(outdir):
         if not port_s:
             continue
@@ -1525,12 +1405,11 @@ def _testssl_issues_by_hostport(outdir):
                 out.setdefault(hp, []).append(flag)
     return out
 
-
 def _ffuf_ferox_rows(outdir):
     """B1: status-aware parse of ffuf/feroxbuster output. Returns a list of
     {host, port, url, status, tool} for EVERY hit. Parses structured fields
     (ffuf results[].url/.status; feroxbuster JSON-lines url/status) instead of
-    regex-grepping URLs — so it carries the status code AND never picks up the
+    regex-grepping URLs, so it carries the status code AND never picks up the
     ffuf commandline / FUZZ-template URL. Feeds both the 200-only Targets columns
     and the raw audit tabs."""
     from pathlib import Path
@@ -1551,7 +1430,6 @@ def _ffuf_ferox_rows(outdir):
             port = 443 if parts.scheme == "https" else 80
         return host, port
 
-    # ffuf: ffuf_*.json -> {"results": [{"url":.., "status":..}, ...]}
     for p in Path(outdir).glob("ffuf_*.json"):
         try:
             data = json.loads(p.read_text(errors="replace"))
@@ -1571,7 +1449,6 @@ def _ffuf_ferox_rows(outdir):
             rows.append({"host": host, "port": port, "url": url,
                          "status": status, "tool": "ffuf"})
 
-    # feroxbuster: feroxbuster_*.json -> JSON-lines, type=="response"
     for p in Path(outdir).glob("feroxbuster_*.json"):
         try:
             text = p.read_text(errors="replace")
@@ -1601,7 +1478,6 @@ def _ffuf_ferox_rows(outdir):
                          "status": status, "tool": "feroxbuster"})
     return rows
 
-
 def _ffuf_ferox_by_hostport(outdir):
     """B2: Targets-grid Directories/Files, keyed host:port, 200-ONLY. Directory
     vs file split by whether the last path segment has an extension. Only 200s
@@ -1619,7 +1495,6 @@ def _ffuf_ferox_by_hostport(outdir):
             b.append(r["url"])
     return dirs, files
 
-
 def _add_hits_sheet(wb, outdir, title, tool=None, status_only=None):
     """B3: raw/concise ffuf|feroxbuster hits tab. Single tab with a Host column,
     sorted by status (200 first, up to 500) so the useful groups scroll to the
@@ -1632,11 +1507,6 @@ def _add_hits_sheet(wb, outdir, title, tool=None, status_only=None):
         rows = [r for r in rows if r["status"] == status_only]
     if not rows:
         return False
-    # Dedup identical hits. _ffuf_ferox_rows globs every ffuf_*.json /
-    # feroxbuster_*.json in the folder; a re-run (or the ffuf->ferox roots+dirs
-    # handoff) can leave more than one file reporting the same URL, which showed
-    # up as duplicate rows in the raw tab. Key on the full identity of a hit so
-    # genuinely distinct rows survive but exact repeats collapse.
     _seen, _uniq = set(), []
     for r in rows:
         k = (r["tool"], r["host"], r["port"], r["status"], r["url"])
@@ -1644,7 +1514,6 @@ def _add_hits_sheet(wb, outdir, title, tool=None, status_only=None):
             _seen.add(k)
             _uniq.append(r)
     rows = _uniq
-    # sort by status ascending (200 first), then host, then url
     rows.sort(key=lambda r: (r["status"] if r["status"] else 9999, r["host"], r["url"]))
     ws = wb.create_sheet(title[:31])
     for c, h in enumerate(["Host", "Port", "Status", "URL", "Tool"], 1):
@@ -1661,23 +1530,18 @@ def _add_hits_sheet(wb, outdir, title, tool=None, status_only=None):
         ws.column_dimensions[chr(64 + c)].width = w
     return True
 
-
 def add_ffuf_raw_sheet(wb, outdir):
     """ffuf raw audit tab: every ffuf hit (all captured codes), status-sorted."""
     return _add_hits_sheet(wb, outdir, "ffuf (raw)", tool="ffuf")
-
 
 def add_feroxbuster_raw_sheet(wb, outdir):
     """feroxbuster raw audit tab: every ferox hit (all captured codes), status-sorted."""
     return _add_hits_sheet(wb, outdir, "feroxbuster (raw)", tool="feroxbuster")
 
-
 def add_feroxbuster_concise_sheet(wb, outdir):
     """feroxbuster concise tab: 200 responses only (the 'confirmed live' view)."""
     return _add_hits_sheet(wb, outdir, "feroxbuster (200s)", tool="feroxbuster", status_only=200)
 
-
-# --- C2: disk-reading wrappers so live-state tabs fold into the final report ---
 def _nessus_rich_from_disk(outdir):
     """Reconstruct the Nessus 'rich' parse from disk at report time. {} if none."""
     from pathlib import Path
@@ -1692,13 +1556,11 @@ def _nessus_rich_from_disk(outdir):
     except Exception:  # noqa: BLE001
         return {}
 
-
 def add_severity_matrix_sheet_from_disk(wb, outdir):
     rich = _nessus_rich_from_disk(outdir)
     if not rich:
         return False
     return add_severity_matrix_sheet(wb, rich)
-
 
 def add_nessus_vs_nmap_sheet_from_disk(wb, outdir):
     from pathlib import Path
@@ -1713,7 +1575,6 @@ def add_nessus_vs_nmap_sheet_from_disk(wb, outdir):
         except Exception:  # noqa: BLE001
             nmap_results = {}
     return add_nessus_vs_nmap_sheet(wb, nmap_results, rich, nessus_used=True)
-
 
 def add_secrets_sheet(wb, outdir):
     """R-1: trufflehog secrets -> parsed Secrets tab (was raw-only). Verified
@@ -1761,12 +1622,11 @@ def add_secrets_sheet(wb, outdir):
         ws.column_dimensions[chr(64 + c)].width = w
     return True
 
-
 def add_linkthief_emails_sheet(wb, outdir, spray_domains=None):
     """R-2: LinkThief (emailenum) GUESSED emails -> parsed tab (was raw-only).
 
-    Filtered to the spray domain(s) — the same @domain filter the spray-list tab
-    uses — so this sheet shows only the addresses that actually make it into the
+    Filtered to the spray domain(s), the same @domain filter the spray-list tab
+    uses, so this sheet shows only the addresses that actually make it into the
     spray set, not every guessed address across every domain. With no
     spray_domains given, falls back to showing all guessed addresses (unfiltered),
     matching collect_spray's own no-domain behavior.
@@ -1784,7 +1644,6 @@ def add_linkthief_emails_sheet(wb, outdir, spray_domains=None):
                     em = (r.get("attempted_email") or "").strip().lower()
                     if "@" not in em:
                         continue
-                    # only keep addresses on a spray domain (if any given)
                     if suffixes and not em.endswith(suffixes):
                         continue
                     cat = (r.get("category") or "").strip()
@@ -1812,7 +1671,6 @@ def add_linkthief_emails_sheet(wb, outdir, spray_domains=None):
         ws.column_dimensions[chr(64 + c)].width = w
     return True
 
-
 def add_cloud_assets_sheet(wb, outdir):
     """R-3: wire cloud_enum.parse_findings (it existed but was never called) into
     a Cloud Assets tab: [provider, status, url/detail] rows."""
@@ -1835,7 +1693,6 @@ def add_cloud_assets_sheet(wb, outdir):
         ws.column_dimensions[chr(64 + c)].width = w
     return True
 
-
 def add_live_urls_sheet_from_disk(wb, outdir):
     from pathlib import Path
     urls = []
@@ -1849,7 +1706,6 @@ def add_live_urls_sheet_from_disk(wb, outdir):
     if not urls:
         return False
     return add_live_urls_sheet(wb, urls)
-
 
 def _nuclei_by_hostport(outdir):
     from pathlib import Path
@@ -1881,8 +1737,6 @@ def _nuclei_by_hostport(outdir):
             continue
     return out
 
-
-
 def add_manual_retest_sheet(wb, outdir):
     """Manual Re-Test (Failed/Errored/Cancelled commands): one place listing every
     target/command that did NOT complete cleanly, grouped by tool, so the analyst
@@ -1890,7 +1744,6 @@ def add_manual_retest_sheet(wb, outdir):
     ffuf_rate_limited.txt, feroxbuster_*), and <tool>_errors.txt across all tools."""
     from pathlib import Path
     outdir = Path(outdir)
-    # tool -> list of (reason, detail) lines
     sections = {}
 
     def _add(tool, reason, lines):
@@ -1899,12 +1752,11 @@ def add_manual_retest_sheet(wb, outdir):
         sections.setdefault(tool, [])
         sections[tool].append((reason, [l for l in lines if l.strip()]))
 
-    # ffuf / feroxbuster skip + rate-limit files
     fmap = {
-        "ffuf_skipped_dead.txt": ("ffuf", "skipped — no response (dead/rate-limited)"),
-        "ffuf_rate_limited.txt": ("ffuf", "cancelled — strong rate limiting"),
+        "ffuf_skipped_dead.txt": ("ffuf", "skipped, no response (dead/rate-limited)"),
+        "ffuf_rate_limited.txt": ("ffuf", "cancelled, strong rate limiting"),
         "feroxbuster_skipped.txt": ("feroxbuster", "skipped"),
-        "feroxbuster_rate_limited.txt": ("feroxbuster", "cancelled — rate limiting"),
+        "feroxbuster_rate_limited.txt": ("feroxbuster", "cancelled, rate limiting"),
     }
     for fname, (tool, reason) in fmap.items():
         p = outdir / fname
@@ -1914,7 +1766,6 @@ def add_manual_retest_sheet(wb, outdir):
             except OSError:
                 pass
 
-    # every <tool>_errors.txt -> that tool's error section
     for p in sorted(outdir.glob("*_errors.txt")):
         tool = p.stem.replace("_errors", "")
         try:
@@ -1928,7 +1779,7 @@ def add_manual_retest_sheet(wb, outdir):
 
     ws = wb.create_sheet("Manual Re-Test")
     title = ws.cell(row=1, column=1,
-                    value="Manual Re-Test (Failed/Errored/Cancelled commands) — "
+                    value="Manual Re-Test (Failed/Errored/Cancelled commands), "
                           "re-run these by hand")
     title.font = HEADER_FONT
     title.fill = HEADER_FILL
@@ -1943,28 +1794,25 @@ def add_manual_retest_sheet(wb, outdir):
             for ln in lines:
                 ws.cell(row=r, column=1, value=f"    {ln}").font = BODY_FONT
                 r += 1
-            r += 1   # blank between reason blocks
-        r += 1       # blank between tools
+            r += 1
+        r += 1
     ws.column_dimensions["A"].width = 110
-
-
 
 def add_analyst_synthesis_sheets(wb, outdir):
     """Five analyst-facing synthesis tabs that cross-reference the ENTIRE scan to
     surface the highest-value intelligence. Built by the tool as a working aid.
 
-    1. Attack Surface Heatmap  — hosts ranked by exposure score
-    2. Quick Wins              — 403-bypass candidates, login portals, takeovers
-    3. Exposure & Credentials  — secrets, emails, leaks by host
-    4. Tech Stack Rollup       — software/versions across the estate (patch targets)
-    5. Coverage & Confidence   — what got scanned vs skipped/rate-limited
+    1. Attack Surface Heatmap , hosts ranked by exposure score
+    2. Quick Wins             , 403-bypass candidates, login portals, takeovers
+    3. Exposure & Credentials , secrets, emails, leaks by host
+    4. Tech Stack Rollup      , software/versions across the estate (patch targets)
+    5. Coverage & Confidence  , what got scanned vs skipped/rate-limited
     """
     from pathlib import Path
     from collections import defaultdict
     outdir = Path(outdir)
 
     hosts = load_hosts(outdir) if (outdir / "results.json").exists() else []
-    # ---- gather signals per host ----
     open_ports = defaultdict(set)
     services = defaultdict(set)
     for r in hosts:
@@ -1979,8 +1827,7 @@ def add_analyst_synthesis_sheets(wb, outdir):
         pass
     sev_weight = {"CRITICAL": 10, "HIGH": 6, "MEDIUM": 3, "LOW": 1, "INFO": 0}
 
-    # ===== TAB 1: Attack Surface Heatmap =====
-    ws = wb.create_sheet("⚑ Attack Surface")
+    ws = wb.create_sheet("Attack Surface")
     ws.append(["Host / IP", "Open Ports", "Services", "Nuclei (weighted)",
                "Exposure Score", "Alive?"])
     for c in range(1, 7):
@@ -2006,14 +1853,7 @@ def add_analyst_synthesis_sheets(wb, outdir):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
 
-    # ===== (Quick Wins tab removed) =====
-    # The old "⚑ Quick Wins" tab globbed *takeover*.txt (the takeover TARGET lists)
-    # and mislabeled every candidate as a finding. It's been merged into the report's
-    # "Findings" tab: CVSS-scored findings on top, then confirmed takeovers (from
-    # parse_takeover), login portals, and 403 bypasses beneath.
-
-    # ===== TAB 3: Exposure & Credentials =====
-    ws3 = wb.create_sheet("⚑ Exposure & Creds")
+    ws3 = wb.create_sheet("Exposure & Creds")
     ws3.append(["Type", "Value / Host", "Source"])
     for c in range(1, 4):
         ws3.cell(row=1, column=c).font = HEADER_FONT
@@ -2035,18 +1875,15 @@ def add_analyst_synthesis_sheets(wb, outdir):
         ws3.column_dimensions[col].width = w
     ws3.freeze_panes = "A2"
 
-    # ===== TAB 4: Tech Stack Rollup (by HOST, with VERSION + SOURCE) =====
-    ws4 = wb.create_sheet("⚑ Tech Stack Rollup")
+    ws4 = wb.create_sheet("Tech Stack Rollup")
     ws4.append(["Host", "Technology", "Version", "Source"])
     for c in range(1, 5):
         ws4.cell(row=1, column=c).font = HEADER_FONT
         ws4.cell(row=1, column=c).fill = HEADER_FILL
-    # gather per-host tech with version + where it was seen
-    rows_out = []  # (host, tech, version, source)
+    rows_out = []
     import re as _re
     for r in hosts:
         host = r.get("hostnames") or r.get("ip") or ""
-        # from CPE (cpe:/a:vendor:product:version)
         for cpe in (r.get("cpe") or "").split(","):
             cpe = cpe.strip()
             if not cpe:
@@ -2055,14 +1892,12 @@ def add_analyst_synthesis_sheets(wb, outdir):
             prod = parts[2] if len(parts) > 2 else cpe
             ver = parts[3] if len(parts) > 3 else ""
             rows_out.append((host, prod, ver, "nmap/CPE"))
-        # from banner (e.g. "nginx/1.18.0")
         ban = r.get("banner") or ""
         m = _re.search(r"([A-Za-z][\w\-]+)[/ ]v?(\d+[\w.\-]*)", ban)
         if m:
             rows_out.append((host, m.group(1), m.group(2), "banner"))
         elif ban:
             rows_out.append((host, ban[:40], "", "banner"))
-    # httpx tech (from httpx_output.jsonl if present)
     hp = outdir / "httpx_output.jsonl"
     if hp.exists():
         try:
@@ -2080,7 +1915,6 @@ def add_analyst_synthesis_sheets(wb, outdir):
                         rows_out.append((host, str(t), "", "httpx"))
         except OSError:
             pass
-    # dedupe + sort by host then tech
     seen = set()
     for host, tech, ver, src in sorted(rows_out):
         key = (host, tech.lower(), ver)
@@ -2094,8 +1928,7 @@ def add_analyst_synthesis_sheets(wb, outdir):
         ws4.column_dimensions[col].width = w
     ws4.freeze_panes = "A2"
 
-    # ===== TAB 5: Coverage & Confidence =====
-    ws5 = wb.create_sheet("⚑ Coverage & Confidence")
+    ws5 = wb.create_sheet("Coverage & Confidence")
     ws5.append(["Metric", "Value"])
     for c in range(1, 3):
         ws5.cell(row=1, column=c).font = HEADER_FONT
@@ -2115,10 +1948,9 @@ def add_analyst_synthesis_sheets(wb, outdir):
     for col, w in zip("AB", (40, 50)):
         ws5.column_dimensions[col].width = w
 
-
 def add_nuclei_by_host_sheet(wb, outdir):
     """nuclei RAW results organized by host, with 2 blank rows separating each
-    host block — so all the raw nuclei findings can be read in one place, grouped."""
+    host block, so all the raw nuclei findings can be read in one place, grouped."""
     from pathlib import Path
     from collections import defaultdict
     outdir = Path(outdir)
@@ -2158,11 +1990,10 @@ def add_nuclei_by_host_sheet(wb, outdir):
             ws.cell(row=r, column=3, value=name).font = BODY_FONT
             ws.cell(row=r, column=4, value=matched).font = BODY_FONT
             r += 1
-        r += 2   # TWO blank rows between hosts
+        r += 2
     for col, w in zip("ABCD", (34, 12, 50, 50)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
-
 
 def add_scan_summary_sheet(wb, outdir):
     """Add a 'Scan Summary' sheet to an existing workbook from phase-0 output."""
@@ -2184,18 +2015,14 @@ def add_scan_summary_sheet(wb, outdir):
         cell.font = HEADER_FONT
         cell.fill = HEADER_FILL
         cell.alignment = Alignment(horizontal="left", vertical="center")
-    ws.freeze_panes = "F2"   # keep IP/Port/Service/Banner/URL visible while scrolling
+    ws.freeze_panes = "F2"
 
     for r in rows:
         key = (r["ip"], r["port"])
         nt = ntally.get(key, {})
-        # nuclei is keyed by matched-at host — the FQDN when nuclei ran against
-        # WebGet URLs; fall back to the resolved_url hostname so IP-keyed rows
-        # still pick up their findings (mirrors the testssl/SNS fallback below).
         if not nt and r["resolved_url"]:
             _h = urlparse(r["resolved_url"]).hostname or ""
             nt = ntally.get((_h, r["port"]), {})
-        # testssl: match by ip:port; if resolved_url host differs, also try hostname
         tt = ttally.get(key, {})
         if not tt and r["resolved_url"]:
             h = urlparse(r["resolved_url"]).hostname or ""
@@ -2207,8 +2034,6 @@ def add_scan_summary_sheet(wb, outdir):
                r.get("hostnames", "")]
         row += [nt.get(s, 0) or "" for s in NUCLEI_SEVERITIES]
         row += [tt.get(label, 0) or "" for _, label in TESTSSL_VULNS]
-        # SNS: Y if vulnerable, blank otherwise. Match by ip:port, then by
-        # resolved-url host:port if the host form differs.
         sns_v = snsf.get(key)
         if sns_v is None and r["resolved_url"]:
             h = urlparse(r["resolved_url"]).hostname or ""
@@ -2220,26 +2045,20 @@ def add_scan_summary_sheet(wb, outdir):
         for cell in rrow:
             cell.font = BODY_FONT
 
-    # widths: context + HVT columns wider, tally columns narrow
     widths = ([16, 7, 14, 34, 40, 18, 34, 6, 11, 30] + [9] * len(NUCLEI_SEVERITIES)
               + [11] * len(TESTSSL_VULNS) + [18])
     for c, w in enumerate(widths, 1):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
     return ws
 
-
-# ---- At a Glance (FunnelWeb actionable-intelligence rollup) ----
-
-# Accent fills for the section headers on the At a Glance tab.
 SECTION_FILL = PatternFill("solid", start_color="374151")
 SECTION_FONT = Font(name=FONT, size=FONT_SIZE, bold=True, color="FFFFFF")
 COUNT_LABEL_FONT = Font(name=FONT, size=FONT_SIZE, bold=True)
 
-
 def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
     """Add THE single 'At a Glance' tab: a deduplicated, actionable-intelligence
     dashboard. FunnelWeb summaries provide the crawl intel; when `outdir` is
-    given, the TOTAL unique email list (all sources incl DeHashed — the Spray
+    given, the TOTAL unique email list (all sources incl DeHashed, the Spray
     list) and the deduped file list are folded in too, so At a Glance shows the
     complete, copy-ready unique lists for reporting rather than only FunnelWeb's.
     """
@@ -2248,10 +2067,9 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
     if not isinstance(summaries, (list, tuple)):
         summaries = [summaries]
 
-    # ---- merge all summaries into one rollup (dedup across domains) ----
     emails = set()
-    files = {}                     # filename -> source url
-    secrets_high = []              # (type, value, where)
+    files = {}
+    secrets_high = []
     secrets_other = 0
     ep_first, ep_third = set(), set()
     jsf_first, jsf_third = set(), set()
@@ -2261,10 +2079,8 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
     jsluice_flag = False
     retire_findings, retire_high = [], 0
     domains = []
-    # host-attributed views (so the MERGED tab doesn't lose which host a finding
-    # came from): each entry carries the crawled host label.
-    secrets_by_host = []     # (host, type, value, where)
-    emails_by_host = []      # (host, email)
+    secrets_by_host = []
+    emails_by_host = []
 
     for s in summaries:
         if s is None:
@@ -2277,7 +2093,6 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         files.update(s.files)
         secrets_high.extend(s.secrets_high)
         for _sec in s.secrets_high:
-            # _sec is (type, value, where); prepend host for the attributed view
             try:
                 _t, _v, _w = _sec
             except Exception:  # noqa: BLE001
@@ -2297,10 +2112,6 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         retire_findings.extend(getattr(s, "retire_findings", []) or [])
         retire_high += getattr(s, "retire_high", 0)
 
-    # Fold in the TOTAL unique lists from all tools (not just FunnelWeb) when we
-    # have the output dir: the Spray email list (all sources incl DeHashed) and
-    # the source-URL-deduped file list. This makes At a Glance the complete,
-    # copy-ready unique-list view for reporting.
     if outdir is not None:
         try:
             from . import report as _rep
@@ -2310,17 +2121,15 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
                     emails.add(row[0].strip().lower())
             _, file_rows = _rep.collect_files(outdir)
             for fr in file_rows:
-                # schema: [URL, FileName, ...]; key the listing by filename->URL
                 if len(fr) >= 2 and fr[1]:
                     files.setdefault(fr[1], fr[0])
         except Exception:  # noqa: BLE001
             pass
 
-    # sort HIGH secrets by type for stable, scannable output
     secrets_high = sorted(set(secrets_high), key=lambda t: (t[0].lower(), t[1]))
 
     ws = wb.create_sheet("At a Glance")
-    ws.sheet_properties.tabColor = "B91C1C"   # red tab: this is the priority page
+    ws.sheet_properties.tabColor = "B91C1C"
 
     def _section(row, title):
         c = ws.cell(row=row, column=1, value=title)
@@ -2338,14 +2147,13 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         return row + 1
 
     r = 1
-    title = ws.cell(row=r, column=1, value="At a Glance — FunnelWeb actionable intelligence")
+    title = ws.cell(row=r, column=1, value="At a Glance, FunnelWeb actionable intelligence")
     title.font = Font(name=FONT, size=14, bold=True)
     if any(domains):
         ws.cell(row=r, column=4,
                 value="domains: " + ", ".join(d for d in domains if d)).font = BODY_FONT
     r += 2
 
-    # ---- 1) count dashboard ----
     r = _section(r, "COUNTS")
     r = _count(r, "Unique Emails", len(emails))
     r = _count(r, "Secrets (HIGH)", len(secrets_high))
@@ -2363,11 +2171,8 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
     r = _count(r, "Retire.js High/Critical", retire_high)
     r += 1
 
-    # ---- 2) actionable listings ----
-    # HIGH secrets first (most actionable)
-    r = _section(r, "HIGH-VALUE SECRETS  ([type] value — host — where found)")
+    r = _section(r, "HIGH-VALUE SECRETS  ([type] value, host, where found)")
     if secrets_by_host:
-        # header row for the attributed view
         ws.cell(row=r, column=1, value="Secret").font = Font(name=FONT, size=FONT_SIZE, bold=True)
         ws.cell(row=r, column=2, value="Host").font = Font(name=FONT, size=FONT_SIZE, bold=True)
         ws.cell(row=r, column=3, value="Where").font = Font(name=FONT, size=FONT_SIZE, bold=True)
@@ -2384,8 +2189,7 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         r += 1
     r += 1
 
-    # retire.js — vulnerable JS libraries
-    r = _section(r, "RETIRE.JS — VULNERABLE JS LIBRARIES  ([sev] component version — advisory)")
+    r = _section(r, "RETIRE.JS, VULNERABLE JS LIBRARIES  ([sev] component version, advisory)")
     if retire_findings:
         for comp, sev, where, advisory in retire_findings:
             label = f"[{sev}] " if sev else ""
@@ -2399,8 +2203,7 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         r += 1
     r += 1
 
-    # external documents (off-domain / third-party — logged for audit, not downloaded)
-    r = _section(r, "EXTERNAL DOCUMENTS (off-domain/third-party — URL + referring page; NOT downloaded)")
+    r = _section(r, "EXTERNAL DOCUMENTS (off-domain/third-party, URL + referring page; NOT downloaded)")
     if external_doc_list:
         for _url, _src in external_doc_list:
             ws.cell(row=r, column=1, value=_url).font = BODY_FONT
@@ -2411,7 +2214,6 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         r += 1
     r += 1
 
-    # unique emails
     r = _section(r, "UNIQUE EMAILS")
     if emails:
         for e in sorted(emails):
@@ -2422,8 +2224,7 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
         r += 1
     r += 1
 
-    # files
-    r = _section(r, "FILES  (name — source URL)")
+    r = _section(r, "FILES  (name, source URL)")
     if files:
         for name in sorted(files):
             ws.cell(row=r, column=1, value=name).font = BODY_FONT
@@ -2440,7 +2241,6 @@ def add_at_a_glance_sheet(wb, summaries, outdir=None, spray_domains=None):
     ws.freeze_panes = "A2"
     return ws
 
-
 def _fw_raw_sheet_title(label: str, used: set) -> str:
     """Build an Excel-legal, unique sheet title 'FW - <host> (RAW)'.
 
@@ -2454,13 +2254,11 @@ def _fw_raw_sheet_title(label: str, used: set) -> str:
     prefix, suffix = "FW - ", " (RAW)"
     budget = 31 - len(prefix) - len(suffix)
     if len(host) > budget:
-        # keep head + tail so both subdomain and port stay visible
         keep = budget - 1
         head = keep // 2
         tail = keep - head
         host = host[:head] + "~" + host[-tail:]
     title = f"{prefix}{host}{suffix}"
-    # ensure uniqueness (multiple long hosts could truncate to the same title)
     base = title
     n = 2
     while title in used:
@@ -2469,7 +2267,6 @@ def _fw_raw_sheet_title(label: str, used: set) -> str:
         n += 1
     used.add(title)
     return title
-
 
 def add_funnelweb_raw_sheets(wb, summaries):
     """One 'FW - <host> (RAW)' tab per crawled FunnelWeb target, showing THAT
@@ -2485,8 +2282,7 @@ def add_funnelweb_raw_sheets(wb, summaries):
         label = getattr(s, "domain", "") or "host"
         ws = wb.create_sheet(_fw_raw_sheet_title(label, used_titles))
         r = 1
-        # full host header (the sheet title may be truncated; this is exact)
-        hc = ws.cell(row=r, column=1, value=f"FunnelWeb — {label} (raw findings)")
+        hc = ws.cell(row=r, column=1, value=f"FunnelWeb, {label} (raw findings)")
         hc.font = Font(name=FONT, size=13, bold=True)
         r += 2
 
@@ -2533,7 +2329,6 @@ def add_funnelweb_raw_sheets(wb, summaries):
         _section("FILES", [[fn, src] for fn, src in sorted(files.items())],
                  ["File", "Source URL"])
 
-        # counts footer
         csec = ws.cell(row=r, column=1, value="COUNTS")
         csec.font = HEADER_FONT
         csec.fill = HEADER_FILL

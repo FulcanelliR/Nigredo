@@ -2,7 +2,7 @@
 """GitHub enumeration + secret scanning (phase 1).
 
 Two independent, gated tools that look for leaked credentials in a target's
-public GitHub presence. RAW OUTPUT ONLY for now — native JSON/JSONL plus stdout
+public GitHub presence. RAW OUTPUT ONLY for now, native JSON/JSONL plus stdout
 saved to the engagement folder; no parsing or report integration yet.
 
   trufflehog  -- scans an entire GitHub ORG via the GitHub API (no cloning),
@@ -12,7 +12,7 @@ saved to the engagement folder; no parsing or report integration yet.
                  `gitleaks git` over full history, saves raw JSON per repo, then
                  removes the clones.
 
-Public repositories only — no private-repo scanning. Both skip safely if their
+Public repositories only, no private-repo scanning. Both skip safely if their
 binary (or git) isn't on PATH.
 
 WARNING: secret scanners surface REAL credentials in cleartext in their output.
@@ -33,15 +33,13 @@ import requests
 
 GITHUB_API = "https://api.github.com"
 
-
-# ---------------------------------------------------------------- trufflehog
 def run_trufflehog(org: str, outdir: Path, command_log: Path,
                    token: str = "", results: str = "verified,unknown,unverified",
                    include_members: bool = False, include_comments: bool = False,
                    dry_run: bool = False) -> Path | None:
     """Scan a whole GitHub org with TruffleHog. Raw JSONL saved."""
     if shutil.which("trufflehog") is None and not dry_run:
-        print("[trufflehog] 'trufflehog' not found on PATH — skipping")
+        print("[trufflehog] 'trufflehog' not found on PATH, skipping")
         return None
 
     owner, _repo = parse_github_target(org)
@@ -59,7 +57,6 @@ def run_trufflehog(org: str, outdir: Path, command_log: Path,
     if include_comments:
         cmd += ["--issue-comments", "--pr-comments", "--gist-comments"]
 
-    # log with token redacted
     safe_cmd = [c if not c.startswith("--token=") else "--token=***" for c in cmd]
     with open(command_log, "a") as log:
         log.write(" ".join(safe_cmd) + f"  > {out_jsonl}\n")
@@ -70,21 +67,18 @@ def run_trufflehog(org: str, outdir: Path, command_log: Path,
     print(f"[trufflehog] scanning org '{org}' (live verification)...")
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=3600)
-        # trufflehog writes findings as JSON lines to stdout
         out_jsonl.write_text(res.stdout or "")
         if res.stderr:
             stdout_file.write_text(res.stderr)
         n = sum(1 for ln in (res.stdout or "").splitlines() if ln.strip())
         print(f"[\u2713] trufflehog: {n} finding line(s) -> {out_jsonl}")
     except subprocess.TimeoutExpired:
-        print("[trufflehog] timed out (60m) — partial output may be saved")
+        print("[trufflehog] timed out (60m), partial output may be saved")
     except Exception as e:  # noqa: BLE001
         stdout_file.write_text(f"trufflehog error: {e}\n")
         print(f"[trufflehog] error: {e}")
     return out_jsonl if out_jsonl.exists() else None
 
-
-# ------------------------------------------------------------------ gitleaks
 def parse_github_target(value: str) -> tuple[str, str]:
     """Normalize whatever the operator gave into (owner, repo_or_empty).
 
@@ -93,21 +87,19 @@ def parse_github_target(value: str) -> tuple[str, str]:
       - a full URL:      https://github.com/owner       -> ('owner', '')
       - 'owner/repo'     -> ('owner', 'repo')
       - 'owner'          -> ('owner', '')
-      - just 'repo' (what you gave last time — the part after owner/) can't be
+      - just 'repo' (what you gave last time, the part after owner/) can't be
         resolved without the owner, so it's returned as ('repo', '') and treated
         as a handle; the caller will report if nothing's found.
     """
     v = value.strip()
     if not v:
         return ("", "")
-    # strip a github URL down to the path
     for prefix in ("https://github.com/", "http://github.com/",
                    "https://www.github.com/", "github.com/"):
         if v.lower().startswith(prefix):
             v = v[len(prefix):]
             break
     v = v.strip("/")
-    # drop a trailing .git and any extra path segments (/tree/main etc.)
     if v.endswith(".git"):
         v = v[:-4]
     parts = [p for p in v.split("/") if p]
@@ -117,10 +109,9 @@ def parse_github_target(value: str) -> tuple[str, str]:
         return (parts[0], "")
     return ("", "")
 
-
 def list_org_repos(org: str, token: str = "", timeout: int = 30) -> tuple[list[dict], list[dict]]:
     """List public repos for a GitHub org/user/URL/owner-repo. Returns a tuple
-    (repos, forks) — forks are separated so the caller can catalogue them on
+    (repos, forks), forks are separated so the caller can catalogue them on
     their own report page instead of scanning them. Handles a single 'owner/repo'
     or URL by fetching just that repo."""
     headers = {"Accept": "application/vnd.github+json"}
@@ -130,7 +121,6 @@ def list_org_repos(org: str, token: str = "", timeout: int = 30) -> tuple[list[d
     owner, repo = parse_github_target(org)
     all_repos: list[dict] = []
 
-    # single specific repo (owner/repo or a repo URL)
     if owner and repo:
         r = requests.get(f"{GITHUB_API}/repos/{owner}/{repo}", headers=headers,
                          timeout=timeout)
@@ -146,7 +136,6 @@ def list_org_repos(org: str, token: str = "", timeout: int = 30) -> tuple[list[d
         else:
             print(f"[github] repo {owner}/{repo} not found ({r.status_code})")
     else:
-        # a handle: list all public repos for the org or user
         handle = owner or org.strip("/")
         for base in (f"{GITHUB_API}/orgs/{handle}/repos",
                      f"{GITHUB_API}/users/{handle}/repos"):
@@ -176,12 +165,10 @@ def list_org_repos(org: str, token: str = "", timeout: int = 30) -> tuple[list[d
             if ok:
                 break
 
-    # split public non-forks from forks (forks catalogued separately, not scanned)
     public = [x for x in all_repos if not x.get("private")]
     non_forks = [x for x in public if not x.get("fork")]
     forks = [x for x in public if x.get("fork")]
     return (non_forks, forks)
-
 
 def run_gitleaks(org: str, outdir: Path, command_log: Path,
                  token: str = "", clone_depth: int = 0,
@@ -189,16 +176,12 @@ def run_gitleaks(org: str, outdir: Path, command_log: Path,
     """Clone the org's public repos and run gitleaks over each. Raw JSON per
     repo saved under a gitleaks_<org>/ subfolder."""
     if shutil.which("gitleaks") is None and not dry_run:
-        print("[gitleaks] 'gitleaks' not found on PATH — skipping")
+        print("[gitleaks] 'gitleaks' not found on PATH, skipping")
         return None
     if shutil.which("git") is None and not dry_run:
-        print("[gitleaks] 'git' not found on PATH — skipping (needed to clone)")
+        print("[gitleaks] 'git' not found on PATH, skipping (needed to clone)")
         return None
 
-    # normalize the org the same way run_trufflehog does: accept a URL,
-    # owner/repo, or bare handle, then sanitize for filesystem-safe artifact
-    # names. The raw org could contain "/" (e.g. the documented owner/repo form),
-    # which scattered output into nested subfolders inconsistent with trufflehog.
     owner, _repo = parse_github_target(org)
     org = owner or org
     safe_org = re.sub(r"[^A-Za-z0-9._-]", "_", org) or "org"
@@ -218,7 +201,6 @@ def run_gitleaks(org: str, outdir: Path, command_log: Path,
         print(f"[gitleaks] could not list repos for '{org}': {e}")
         return None
 
-    # catalogue forks separately (recorded for the report, NOT scanned)
     if forks:
         fork_lines = [f"{r.get('full_name', '')}\t{r.get('html_url', '')}"
                       for r in forks]
@@ -260,7 +242,7 @@ def run_gitleaks(org: str, outdir: Path, command_log: Path,
             gl_cmd = ["gitleaks", "git", str(dest),
                       "--report-format", "json",
                       "--report-path", str(report),
-                      "--exit-code", "0",       # don't fail the run on findings
+                      "--exit-code", "0",
                       "--no-banner"]
             with open(command_log, "a") as log:
                 log.write(" ".join(gl_cmd) + "\n")
@@ -275,12 +257,10 @@ def run_gitleaks(org: str, outdir: Path, command_log: Path,
     print(f"[\u2713] gitleaks: scanned {scanned} repo(s); raw JSON in {gl_dir}/")
     return gl_dir
 
-
-# ------------------------------------------------------------------- combined
 def prompt_org(default: str = "") -> str:
     from .runmode import is_unattended
     if is_unattended():
-        return default    # uses cached company/org; blank = skip cleanly
+        return default
     try:
         ans = input("  GitHub org / handle to scan "
                     f"(blank to skip){f' [{default}]' if default else ''}: ").strip()

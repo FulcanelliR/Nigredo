@@ -1,4 +1,4 @@
-"""Shodan passive IP enrichment — InternetDB (free) + optional host lookup.
+"""Shodan passive IP enrichment, InternetDB (free) + optional host lookup.
 
 Passive: no packets to the target. Shodan/InternetDB already scanned these IPs,
 so we just read what they know. Scope-safe: only enriches IPs already in the
@@ -34,7 +34,6 @@ except ImportError:  # pragma: no cover
 INTERNETDB_URL = "https://internetdb.shodan.io/{ip}"
 SHODAN_HOST_URL = "https://api.shodan.io/shodan/host/{ip}"
 
-
 def _looks_like_ip(s: str) -> bool:
     parts = s.strip().split(".")
     if len(parts) != 4:
@@ -44,20 +43,18 @@ def _looks_like_ip(s: str) -> bool:
     except ValueError:
         return False
 
-
 @dataclass
 class ShodanHost:
     ip: str = ""
     ports: list = field(default_factory=list)
-    vulns: list = field(default_factory=list)       # CVE ids
-    cpes: list = field(default_factory=list)         # detected products
+    vulns: list = field(default_factory=list)
+    cpes: list = field(default_factory=list)
     hostnames: list = field(default_factory=list)
     tags: list = field(default_factory=list)
-    # richer (host-lookup only):
     org: str = ""
     os: str = ""
-    products: list = field(default_factory=list)     # product/version strings
-    source: str = "internetdb"                       # internetdb | host
+    products: list = field(default_factory=list)
+    source: str = "internetdb"
 
     def as_row(self) -> list:
         return [self.ip,
@@ -70,10 +67,8 @@ class ShodanHost:
                 ", ".join(self.products),
                 self.source]
 
-
 def _cache_path(outdir: Path) -> Path:
     return Path(outdir) / ".shodan_cache.json"
-
 
 def _load_cache(outdir: Path) -> dict:
     p = _cache_path(outdir)
@@ -84,13 +79,11 @@ def _load_cache(outdir: Path) -> dict:
             return {}
     return {}
 
-
 def _save_cache(outdir: Path, cache: dict) -> None:
     try:
         _cache_path(outdir).write_text(json.dumps(cache))
     except OSError:
         pass
-
 
 def lookup_internetdb(ip: str, timeout: int = 15) -> ShodanHost | None:
     """Free, no-key InternetDB lookup. Returns ShodanHost or None.
@@ -102,7 +95,7 @@ def lookup_internetdb(ip: str, timeout: int = 15) -> ShodanHost | None:
     except requests.RequestException:
         return None
     if r.status_code == 404:
-        return ShodanHost(ip=ip, source="internetdb")   # known-empty
+        return ShodanHost(ip=ip, source="internetdb")
     if r.status_code != 200:
         return None
     try:
@@ -119,7 +112,6 @@ def lookup_internetdb(ip: str, timeout: int = 15) -> ShodanHost | None:
         source="internetdb",
     )
 
-
 def submit_ondemand_scan(ips, api_key: str, outdir: Path,
                          command_log: Path, timeout: int = 30) -> dict:
     """Submit an ACTIVE Shodan on-demand scan for the given discovered IPs.
@@ -128,7 +120,7 @@ def submit_ondemand_scan(ips, api_key: str, outdir: Path,
     results later. Graceful: on any failure (no key, out of scan credits, network)
     it logs and returns {} so nothing downstream breaks.
 
-    Scan submission spends 1 scan credit per IP. We do NOT cap — Shodan tracks
+    Scan submission spends 1 scan credit per IP. We do NOT cap, Shodan tracks
     usage and the run's credit ledger surfaces spend; if credits run out Shodan
     returns an error which we handle gracefully.
     """
@@ -138,7 +130,6 @@ def submit_ondemand_scan(ips, api_key: str, outdir: Path,
     if not ip_list:
         return {}
     try:
-        # Shodan scan submit: POST /shodan/scan  (ips=comma-separated)
         r = requests.post(
             "https://api.shodan.io/shodan/scan",
             params={"key": api_key},
@@ -150,7 +141,7 @@ def submit_ondemand_scan(ips, api_key: str, outdir: Path,
         return {}
     if r.status_code == 403:
         _log_scan(command_log, "submit rejected 403 (auth/out of scan credits) "
-                               "— skipping on-demand scan gracefully")
+                               ",  skipping on-demand scan gracefully")
         print("[shodan] on-demand scan skipped: 403 (check key / scan credits)")
         return {}
     if r.status_code != 200:
@@ -177,7 +168,6 @@ def submit_ondemand_scan(ips, api_key: str, outdir: Path,
           f"scan id {scan_id} (results collected at end of run)")
     _log_scan(command_log, f"submitted scan {scan_id} for {len(ip_list)} IP(s)")
     return record
-
 
 def collect_ondemand_scan(outdir: Path, api_key: str, client: str = "",
                           command_log: Path = None, timeout: int = 30,
@@ -219,8 +209,6 @@ def collect_ondemand_scan(outdir: Path, api_key: str, client: str = "",
     if saved:
         print(f"[final:shodan-scan] collected {saved} on-demand scan result(s) "
               f"-> {safe_client}-<ip>-shodan.json")
-    # each collected result was a credited host lookup — record it so the run's
-    # credit report isn't blind to this final-stage spend.
     if ledger is not None and saved:
         try:
             ledger.record("shodan", saved, kind="estimated",
@@ -229,12 +217,10 @@ def collect_ondemand_scan(outdir: Path, api_key: str, client: str = "",
             pass
     return saved
 
-
 def _safe_name(s: str) -> str:
     """Filesystem-safe token for filenames."""
     import re as _re
     return _re.sub(r"[^A-Za-z0-9._-]", "_", str(s)).strip("_") or "client"
-
 
 def _log_scan(command_log, msg: str) -> None:
     if not command_log:
@@ -245,12 +231,10 @@ def _log_scan(command_log, msg: str) -> None:
     except OSError:
         pass
 
-
 class ShodanOutOfCredits(Exception):
     """Host lookup hit 401/403/429 (no membership / out of query credits /
     throttled). Signals the caller to STOP host lookups for the rest of the run
     instead of re-hitting the API for every remaining IP (InternetDB still runs)."""
-
 
 def lookup_host(ip: str, api_key: str, timeout: int = 30) -> ShodanHost | None:
     """Full Shodan host lookup (needs membership key; costs a query credit).
@@ -292,7 +276,6 @@ def lookup_host(ip: str, api_key: str, timeout: int = 30) -> ShodanHost | None:
         source="host",
     )
 
-
 def enrich(target_ips, outdir: Path, command_log: Path,
            use_host_lookup: bool = False, api_key: str = "",
            host_lookup_cap: int = 50, rate_delay: float = 1.0,
@@ -306,7 +289,7 @@ def enrich(target_ips, outdir: Path, command_log: Path,
     outdir = Path(outdir)
     ips = sorted({ip.strip() for ip in target_ips if _looks_like_ip(ip.strip())})
     if not ips:
-        print("[shodan] no target IPs to enrich — skipping")
+        print("[shodan] no target IPs to enrich, skipping")
         return []
 
     with open(command_log, "a") as log:
@@ -326,7 +309,6 @@ def enrich(target_ips, outdir: Path, command_log: Path,
     for ip in ips:
         ckey_idb = f"idb:{ip}"
         host = None
-        # free InternetDB first (cached)
         if ckey_idb in cache:
             host = ShodanHost(**cache[ckey_idb])
         else:
@@ -335,7 +317,6 @@ def enrich(target_ips, outdir: Path, command_log: Path,
                 cache[ckey_idb] = host.__dict__
                 time.sleep(rate_delay)
 
-        # optional richer host lookup (key + budget-capped + cached)
         if use_host_lookup and api_key and host_lookups_done < host_lookup_cap:
             ckey_h = f"host:{ip}"
             if ckey_h in cache:
@@ -345,10 +326,7 @@ def enrich(target_ips, outdir: Path, command_log: Path,
                 try:
                     rich = lookup_host(ip, api_key)
                 except ShodanOutOfCredits as e:
-                    # out of credits / throttled: stop host lookups for the rest
-                    # of the run (InternetDB already covered every IP) instead of
-                    # wasting a doomed call on each remaining IP.
-                    print(f"[shodan] {e} — stopping host lookups, "
+                    print(f"[shodan] {e}, stopping host lookups, "
                           f"continuing with InternetDB only")
                     use_host_lookup = False
                     rich = None
@@ -363,7 +341,6 @@ def enrich(target_ips, outdir: Path, command_log: Path,
 
     _save_cache(outdir, cache)
 
-    # write outputs
     safe_n = len(results)
     n_vulns = sum(len(h.vulns) for h in results)
     raw = outdir / "shodan_enrichment.json"
@@ -379,7 +356,6 @@ def enrich(target_ips, outdir: Path, command_log: Path,
           f"-> {csv_path.name}")
     if use_host_lookup:
         print(f"    (host lookups used: {host_lookups_done}/{host_lookup_cap} budget)")
-        # each fresh host lookup costs ~1 Shodan query credit (cache hits don't).
         if ledger is not None and host_lookups_done:
             try:
                 ledger.record("shodan", host_lookups_done, kind="estimated",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# nigredo — a two-engine recon and active-scan orchestrator for authorized
+# nigredo, a two-engine recon and active-scan orchestrator for authorized
 # penetration testing.
 # Copyright (C) 2026 Fulcanelli Rosetta
 #
@@ -32,13 +32,11 @@ import sys
 import os
 from pathlib import Path
 
-# make sure this folder is importable no matter where it's launched from
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-
 def _relaunch_under_script():
-    """Capture the ENTIRE terminal session — user keystrokes and all subprocess
-    output (ffuf/nuclei/ferox that write straight to the terminal) — by re-exec'ing
+    """Capture the ENTIRE terminal session, user keystrokes and all subprocess
+    output (ffuf/nuclei/ferox that write straight to the terminal), by re-exec'ing
     this run under the Unix `script` utility, which records a faithful transcript.
 
     A pure-Python stdout tee would MISS subprocess output that writes directly to
@@ -50,35 +48,23 @@ def _relaunch_under_script():
     import shutil
 
     if os.environ.get("NIGREDO_TRANSCRIPT"):
-        return  # already inside our script session — don't relaunch
+        return
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        return  # non-interactive (piped/automated) — don't wrap
+        return
     if shutil.which("script") is None:
-        return  # no `script` available — run normally (Python-side logs still exist)
+        return
     if os.environ.get("NIGREDO_NO_TRANSCRIPT") == "1":
-        return  # explicit opt-out
+        return
 
     import time
     ts = time.strftime("%Y%m%d_%H%M%S")
-    # transcript lands in ./transcripts/ next to the launcher; created up front.
     tdir = Path(__file__).resolve().parent / "transcripts"
     try:
         tdir.mkdir(exist_ok=True)
     except OSError:
-        return  # can't make the dir — just run normally
+        return
     transcript = tdir / f"nigredo_session_{ts}.txt"
 
-    # Rebuild the command we were invoked with, for `script -c` to re-run.
-    #
-    # CRITICAL: we must relaunch through the SAME interpreter/venv we're running
-    # in now. Using a bare `sys.executable` here silently drops the uv venv (uv
-    # runs the venv's python, but re-invoking that python path directly under
-    # `script` loses uv's environment resolution) — the relaunched process then
-    # can't import venv-only deps (openpyxl, etc.) and blows up mid-pipeline.
-    #
-    # So: if we were launched under uv (or uv is resolvable), re-enter via
-    # `uv run python …`, which guarantees the venv interpreter + deps. Only fall
-    # back to the raw interpreter if uv genuinely isn't available.
     launcher = str(Path(__file__).resolve())
     inner_argv = None
     running_under_uv = bool(
@@ -92,9 +78,6 @@ def _relaunch_under_script():
     except Exception:
         uv_bin = ""
 
-    # Prefer uv whenever we can resolve it — it keeps the venv intact across the
-    # re-exec. `uv_bin == "uv"` is the last-resort "assume on PATH" value; only
-    # trust it if we have other evidence we're in a uv/venv context.
     import shutil as _sh
     uv_usable = bool(uv_bin) and (
         uv_bin != "uv" or _sh.which("uv") is not None or running_under_uv
@@ -102,9 +85,6 @@ def _relaunch_under_script():
     if uv_usable:
         inner_argv = [uv_bin, "run", "python", launcher, *sys.argv[1:]]
     else:
-        # No uv available: re-run with the current interpreter. If we're inside
-        # an activated venv this still preserves it; otherwise it's the best we
-        # can do and matches the original behavior.
         inner_argv = [sys.executable, launcher, *sys.argv[1:]]
 
     import shlex
@@ -116,10 +96,7 @@ def _relaunch_under_script():
     print("[transcript] (full terminal capture incl. your input + all tool output; "
           "set NIGREDO_NO_TRANSCRIPT=1 to disable)\n")
 
-    # `script -q -c "<cmd>" <file>`: -q quiet, -c runs the command, file gets the
-    # full typescript. Linux util-linux script syntax.
     os.execvpe("script", ["script", "-q", "-c", inner, str(transcript)], env)
-
 
 if __name__ == "__main__":
     _relaunch_under_script()

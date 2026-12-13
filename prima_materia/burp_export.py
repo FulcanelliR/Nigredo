@@ -2,7 +2,7 @@
 consolidated list of every discovered URL (for a seeded scan or a sitemap
 extension). Also feeds the 'Burp Target URLs' workbook tab.
 
-Nothing here talks to Burp directly — Burp's Montoya API is a Java extension API,
+Nothing here talks to Burp directly, Burp's Montoya API is a Java extension API,
 not a network endpoint. We produce two files:
   - burp_scope.json  : project options w/ advanced scope include-rules; import via
                        Burp UI (Project options -> load).
@@ -17,16 +17,14 @@ from urllib.parse import urlsplit
 
 _URL_RE = re.compile(r'https?://[^\s"\'<>]+')
 
-# files we harvest discovered URLs from (globs)
 _URL_SOURCES = [
     "*_live_urls.txt", "web_urls*.txt", "discovered_urls*.txt",
     "katana_output.txt", "gau_output.txt", "ffuf_hits.txt", "ffuf_*.json",
     "feroxbuster_*.txt", "feroxbuster_*.json", "tls_endpoints.txt",
-    "*/raw.csv",              # FunnelWeb rows (current: <netloc>/raw.csv)
-    "*/report.csv",           # FunnelWeb rows (legacy filename)
+    "*/raw.csv",
+    "*/report.csv",
     "*/js/*.txt",
 ]
-
 
 def collect_urls(outdir) -> list[str]:
     outdir = Path(outdir)
@@ -44,9 +42,8 @@ def collect_urls(outdir) -> list[str]:
                     out.append(m)
     return sorted(out)
 
-
 def build_scope_json(outdir, primary_domains: list[str]) -> Path:
-    """Write burp_scope.json — project options w/ advanced scope include rules for
+    """Write burp_scope.json, project options w/ advanced scope include rules for
     the primary domain(s) and every discovered in-scope host."""
     outdir = Path(outdir)
     hosts = set()
@@ -54,8 +51,7 @@ def build_scope_json(outdir, primary_domains: list[str]) -> Path:
         d = (d or "").strip()
         if d:
             hosts.add(d)
-            hosts.add(rf".*\.{re.escape(d)}")   # subdomains
-    # add discovered URL hosts that fall under a primary domain
+            hosts.add(rf".*\.{re.escape(d)}")
     urls = collect_urls(outdir)
     for u in urls:
         try:
@@ -79,10 +75,9 @@ def build_scope_json(outdir, primary_domains: list[str]) -> Path:
     out.write_text(json.dumps(scope, indent=2))
     return out
 
-
 def build_url_feed(outdir) -> tuple[Path, list[str]]:
     """Write burp_urls.txt. Burp1: the feed IS nuclei's resolved target list
-    (nuclei_targets.txt) — the same pages nuclei scans — so Burp and nuclei check
+    (nuclei_targets.txt), the same pages nuclei scans, so Burp and nuclei check
     the same surface and Burp crawls out from there, instead of stuffing every
     discovered sub-path into the seed list. Falls back to discovered URLs if
     nuclei did not run."""

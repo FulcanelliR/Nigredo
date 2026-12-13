@@ -8,7 +8,6 @@ import sys
 import traceback
 from pathlib import Path
 
-# allow running from anywhere: ensure the package root is importable
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -34,7 +33,6 @@ MODULES = [
     "tests.test_testssl_csv",
 ]
 
-
 def main() -> int:
     failures = 0
     for modname in MODULES:
@@ -55,7 +53,6 @@ def main() -> int:
         return 1
     print("all regression tests passed")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

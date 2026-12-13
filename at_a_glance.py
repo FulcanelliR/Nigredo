@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-at_a_glance.py — solo FunnelWeb's deduplicated actionable-intelligence summary.
+at_a_glance.py, solo FunnelWeb's deduplicated actionable-intelligence summary.
 
 Standalone port of the same ingest + rendering logic Nigredo uses, so a solo
 FunnelWeb run produces the SAME "At a Glance" view without needing Nigredo.
@@ -10,8 +10,8 @@ Solo FunnelWeb output flow:
   - at finalize, this module ingests raw.csv and writes a workbook:
         <domain>/<domain>_report.xlsx
     with two tabs:
-        "At a Glance" (primary) — dedup dashboard + actionable listings
-        "Raw Data"              — the full raw.csv content, every row
+        "At a Glance" (primary), dedup dashboard + actionable listings
+        "Raw Data"             , the full raw.csv content, every row
 
 Ingest rules (identical to Nigredo's, so the two match):
   - HTML-decode URLs (&amp; -> &)
@@ -29,7 +29,6 @@ import html
 from pathlib import Path
 from urllib.parse import urlparse
 
-
 def _is_first_party(url: str, base_domains: list[str]) -> bool:
     try:
         host = urlparse(url).netloc.lower().split(":")[0]
@@ -41,14 +40,12 @@ def _is_first_party(url: str, base_domains: list[str]) -> bool:
             return True
     return False
 
-
 def _path_key(url: str) -> str:
     try:
         p = urlparse(html.unescape(url))
         return f"{p.scheme.lower()}://{p.netloc.lower()}{p.path or '/'}"
     except Exception:
         return url
-
 
 def ingest(raw_csv: Path, base_domains: list[str]) -> dict:
     """Parse raw.csv into a deduplicated summary dict."""
@@ -111,9 +108,6 @@ def ingest(raw_csv: Path, base_domains: list[str]) -> dict:
                 s["external_documents"] += 1
                 s["external_doc_list"].append((detail, source))
             elif cat == "Metadata":
-                # notes is the raw exiftool dump joined by " | " — pull the
-                # high-value fields (matches Nigredo FileEnum: internal usernames,
-                # producing app/version, org).
                 fld = {}
                 for _piece in (notes or "").split(" | "):
                     _k, _sep, _v = _piece.partition(":")
@@ -144,7 +138,6 @@ def ingest(raw_csv: Path, base_domains: list[str]) -> dict:
         s["jsluice_flag"] = js_secrets.is_file() and js_secrets.stat().st_size > 0
     except OSError:
         s["jsluice_flag"] = False
-    # PHP source-disclosure count from the php manifest (Is Source == Y)
     php_manifest = raw_csv.parent / "php" / "php_manifest.csv"
     if php_manifest.is_file():
         try:
@@ -152,13 +145,11 @@ def ingest(raw_csv: Path, base_domains: list[str]) -> dict:
                 pr = csv.reader(pf)
                 next(pr, None)
                 for prow in pr:
-                    # columns: URL, Local, Source Path, Is Source, ...
                     if len(prow) >= 4 and prow[3].strip() == "Y":
                         s["php_source_disclosed"] += 1
         except OSError:
             pass
     return s
-
 
 def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bool:
     """Build <domain>_report.xlsx with At a Glance (primary) + Raw Data tabs.
@@ -183,7 +174,6 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
     wb = Workbook()
     wb.remove(wb.active)
 
-    # ---- At a Glance (primary tab) ----
     ws = wb.create_sheet("At a Glance")
     ws.sheet_properties.tabColor = "B91C1C"
 
@@ -201,7 +191,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
         return row + 1
 
     r = 1
-    t = ws.cell(row=r, column=1, value="At a Glance — FunnelWeb actionable intelligence")
+    t = ws.cell(row=r, column=1, value="At a Glance, FunnelWeb actionable intelligence")
     t.font = Font(name=FONT, size=14, bold=True)
     if base_domains:
         ws.cell(row=r, column=4, value="domain: " + base_domains[0]).font = BODY_FONT
@@ -227,7 +217,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
     r = count(r, "Retire.js High/Critical", s["retire_high"])
     r += 1
 
-    r = section(r, "HIGH-VALUE SECRETS  ([type] value — where found)")
+    r = section(r, "HIGH-VALUE SECRETS  ([type] value, where found)")
     if secrets_high:
         for stype, value, where in secrets_high:
             label = f"{stype}: " if stype else ""
@@ -239,7 +229,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
         r += 1
     r += 1
 
-    r = section(r, "RETIRE.JS — VULNERABLE JS LIBRARIES  ([sev] component version — advisory)")
+    r = section(r, "RETIRE.JS, VULNERABLE JS LIBRARIES  ([sev] component version, advisory)")
     if s["retire_findings"]:
         for comp, sev, where, advisory in s["retire_findings"]:
             label = f"[{sev}] " if sev else ""
@@ -253,7 +243,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
         r += 1
     r += 1
 
-    r = section(r, "FILES  (name — source URL)")
+    r = section(r, "FILES  (name, source URL)")
     if s["files"]:
         for name in sorted(s["files"]):
             ws.cell(row=r, column=1, value=name).font = BODY_FONT
@@ -264,7 +254,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
         r += 1
     r += 1
 
-    r = section(r, "DOCUMENT METADATA (exiftool — internal users / producing app+version / org)")
+    r = section(r, "DOCUMENT METADATA (exiftool, internal users / producing app+version / org)")
     if s["doc_metadata"]:
         for _c, _h in enumerate(["File", "Author", "Creator", "Producer/Tool",
                                  "Last Modified By", "Company", "Software"], 1):
@@ -289,7 +279,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
         r += 1
     r += 1
 
-    r = section(r, "EXTERNAL DOCUMENTS (off-domain/third-party — URL + referring page; NOT downloaded)")
+    r = section(r, "EXTERNAL DOCUMENTS (off-domain/third-party, URL + referring page; NOT downloaded)")
     if s["external_doc_list"]:
         for _url, _src in s["external_doc_list"]:
             ws.cell(row=r, column=1, value=_url).font = BODY_FONT
@@ -305,14 +295,13 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
     ws.column_dimensions["D"].width = 40
     ws.freeze_panes = "A2"
 
-    # ---- Findings by Tool (FW-4): stacked per-category sections + per-tool tally ----
     ws3 = wb.create_sheet("Findings by Tool")
     _rows_by_cat: dict = {}
     _rc = Path(raw_csv)
     if _rc.is_file():
         with open(_rc, newline="", encoding="utf-8", errors="replace") as f:
             rdr = csv.reader(f)
-            next(rdr, None)   # header
+            next(rdr, None)
             for row in rdr:
                 if not row:
                     continue
@@ -324,7 +313,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
     _cats = [c for c in _order if c in _rows_by_cat] + \
             [c for c in sorted(_rows_by_cat) if c not in _order]
     rr = 1
-    _tc = ws3.cell(row=rr, column=1, value="Findings by Tool — detailed, with per-tool tally")
+    _tc = ws3.cell(row=rr, column=1, value="Findings by Tool, detailed, with per-tool tally")
     _tc.font = HEADER_FONT
     _tc.fill = HEADER_FILL
     rr += 2
@@ -338,7 +327,7 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
             _c = ws3.cell(row=rr, column=col, value=lbl)
             _c.font = LABEL_FONT
         rr += 1
-        for row in items:   # raw.csv cols: Category, Detail, Source URL, Local Path, Notes
+        for row in items:
             for col in range(1, 5):
                 ws3.cell(row=rr, column=col, value=(row[col] if len(row) > col else ""))
             rr += 1
@@ -346,7 +335,6 @@ def write_workbook(raw_csv: Path, out_xlsx: Path, base_domains: list[str]) -> bo
     for col, w in (("A", 45), ("B", 60), ("C", 40), ("D", 60)):
         ws3.column_dimensions[col].width = w
 
-    # ---- Raw Data (second tab): the full raw.csv ----
     ws2 = wb.create_sheet("Raw Data")
     raw_csv = Path(raw_csv)
     if raw_csv.is_file():

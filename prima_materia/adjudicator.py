@@ -1,18 +1,18 @@
-"""ADJUDICATOR — rebuild the workbook from a folder + render a verdict on the run.
+"""ADJUDICATOR, rebuild the workbook from a folder + render a verdict on the run.
 
 Point Adjudicator at an engagement output folder and it:
 
-  1. REBUILDS a workbook from the files ON DISK — so if the live report generation
+  1. REBUILDS a workbook from the files ON DISK, so if the live report generation
      crashed or produced a broken workbook, the run's work isn't lost. The raw
      tool output is on disk; Adjudicator turns it into a workbook on demand.
 
   2. RENDERS A VERDICT (the audit): which tools produced output, which are
      missing, which errored, whether the run looks like a CLEAN FINISH or a CRASH
-     — printed to the terminal AND written as a "Verdict" tab at the front of the
+    , printed to the terminal AND written as a "Verdict" tab at the front of the
      rebuilt workbook. No archaeology required.
 
 It embodies the "every .txt/.csv the run produced goes into the workbook"
-principle (Phase 1 — completeness + ordering, NOT parsing). It reuses nigredo's
+principle (Phase 1, completeness + ordering, NOT parsing). It reuses nigredo's
 own file-pattern map and sheet helpers so it stays in sync with the main tool and
 can be called by the live run too (one shared code path, no drift).
 
@@ -27,25 +27,16 @@ import sys
 import time
 from pathlib import Path
 
-
-# Priority order: what belongs closest to the FRONT (most important) vs the BACK
-# (raw/audit). Lower number = closer to front. Tools not listed fall in the
-# middle band (50). This drives the front-to-back ordering of the rebuilt book.
 _FRONT_TO_BACK_PRIORITY = {
-    # findings people care about first
     "nuclei": 10, "ffuf": 12, "feroxbuster": 12, "testssl": 15, "sns": 15,
     "nomore403": 16, "funnelweb": 18, "cvemap": 20, "takeover": 22,
-    # exposure / secrets
     "fileenum": 25, "buckets": 26, "trufflehog": 27, "gitleaks": 27,
     "cloud_enum": 28,
-    # people / email
     "emailenum": 35, "partyon": 36, "snov": 37, "dkim": 38,
-    # discovery / recon substrate
     "httpx": 55, "katana": 56, "gau": 57, "subdomains": 58, "submutate": 59,
     "dnsrecon": 60, "dnstwist": 61,
 }
 _DEFAULT_PRIORITY = 50
-
 
 def _safe_title(title: str, used: set = None) -> str:
     s = str(title or "Sheet")
@@ -53,9 +44,6 @@ def _safe_title(title: str, used: set = None) -> str:
         s = s.replace(ch, "_")
     s = s.replace("'", "").strip() or "Sheet"
     s = s[:31]
-    # openpyxl RAISES on a duplicate sheet name — de-dupe by appending a counter
-    # within the 31-char limit. (Two files truncating to the same 31 chars, or a
-    # base[:20]+" Raw" collision across clusters, previously CRASHED the rebuild.)
     if used is not None:
         base = s
         n = 2
@@ -65,7 +53,6 @@ def _safe_title(title: str, used: set = None) -> str:
             n += 1
         used.add(s.lower())
     return s
-
 
 def audit_folder(folder: Path) -> dict:
     """Inspect the folder and return a verdict dict describing the run state.
@@ -82,7 +69,7 @@ def audit_folder(folder: Path) -> dict:
         "tools_missing": [],
         "tools_errored": [],
         "all_text_csv": [],
-        "orphans": [],          # text/csv files no tool pattern claimed
+        "orphans": [],
         "clean_finish": None,
         "notes": [],
     }
@@ -104,7 +91,6 @@ def audit_folder(folder: Path) -> dict:
         if errs:
             result["tools_errored"].append(tool)
 
-    # every text/csv on disk (the completeness sweep)
     for pattern in ("*.txt", "*.csv", "*.jsonl", "*.json"):
         for f in folder.rglob(pattern):
             if f.is_file():
@@ -117,13 +103,6 @@ def audit_folder(folder: Path) -> dict:
     has_commands = (folder / "commands.log").exists() or \
         any(folder.rglob("commands.log"))
 
-    # --- Nigredo's own checkpoints are the AUTHORITATIVE completion signal ---
-    # state.json       = scan engine  {phase1_done, deep_done[], completed}
-    # recon_state.json = recon engine {done:{domain:[tool,...]}, completed}
-    # Each carries a "completed" bool; a False one plus its progress map says the
-    # run was interrupted and WHERE a re-run picks back up. This is far more
-    # reliable than "does a report xlsx exist" (a report can exist for a partial
-    # run, or be missing after a clean run whose report step was skipped).
     import json as _json
 
     def _read_state(name):
@@ -174,7 +153,7 @@ def audit_folder(folder: Path) -> dict:
         else:
             result["clean_finish"] = False
             result["notes"].append(
-                "Nigredo checkpoints report an UNFINISHED run — re-run the same "
+                "Nigredo checkpoints report an UNFINISHED run, re-run the same "
                 "command to resume where it stopped. Incomplete: "
                 + ", ".join(engines_incomplete) + ".")
             sc = run_state["scan"]
@@ -189,29 +168,27 @@ def audit_folder(folder: Path) -> dict:
                     f"{rc['domains_with_progress']} domain(s).")
             if has_report:
                 result["notes"].append(
-                    "  NOTE: a report xlsx exists but the run is unfinished — that "
+                    "  NOTE: a report xlsx exists but the run is unfinished, that "
                     "report is PARTIAL. Resume, then rebuild.")
-    # --- fall back to the file-presence heuristic only when NO checkpoint exists ---
     elif has_report:
         result["clean_finish"] = True
-        result["notes"].append("a report xlsx exists — live run likely finished.")
+        result["notes"].append("a report xlsx exists, live run likely finished.")
     elif result["tools_with_output"]:
         result["clean_finish"] = False
         result["notes"].append(
-            "tool output present but NO report xlsx and NO checkpoint — run likely "
+            "tool output present but NO report xlsx and NO checkpoint, run likely "
             "CRASHED during report generation. Adjudicator can rebuild from disk.")
     else:
         result["clean_finish"] = None
         result["notes"].append("insufficient signal to judge clean-vs-crash.")
     if not has_commands:
-        result["notes"].append("no commands.log found — limited audit trail.")
+        result["notes"].append("no commands.log found, limited audit trail.")
     return result
 
-
 def print_verdict(verdict: dict) -> None:
-    """Print the run verdict to the terminal — the at-a-glance audit."""
+    """Print the run verdict to the terminal, the at-a-glance audit."""
     print("=" * 64)
-    print("  ADJUDICATOR — RUN VERDICT")
+    print("  ADJUDICATOR, RUN VERDICT")
     print("=" * 64)
     print(f"  folder: {verdict['folder']}")
     cf = verdict["clean_finish"]
@@ -241,7 +218,6 @@ def print_verdict(verdict: dict) -> None:
         print(f"  note: {n}")
     print("=" * 64)
 
-
 def rebuild_workbook(folder: Path, output: Path, verdict: dict | None = None):
     """Rebuild a workbook from every text/csv in the folder, priority-ordered,
     with a Verdict tab at the front. Completeness-first (Phase 1): every file
@@ -255,16 +231,14 @@ def rebuild_workbook(folder: Path, output: Path, verdict: dict | None = None):
         verdict = audit_folder(folder)
 
     wb = Workbook()
-    # track sheet names to guarantee uniqueness (openpyxl raises on duplicates)
     _used_titles: set = {"verdict"}
-    # --- Verdict tab (front) ---
     ws = wb.active
     ws.title = "Verdict"
     cf = verdict["clean_finish"]
     state = ("CLEAN FINISH" if cf is True
              else "LIKELY CRASH" if cf is False else "INDETERMINATE")
     rows = [
-        ("ADJUDICATOR — RUN VERDICT", ""),
+        ("ADJUDICATOR, RUN VERDICT", ""),
         ("folder", verdict["folder"]),
         ("verdict", state),
         ("checkpoints", ", ".join(
@@ -289,7 +263,6 @@ def rebuild_workbook(folder: Path, output: Path, verdict: dict | None = None):
     ws.column_dimensions["A"].width = 22
     ws.column_dimensions["B"].width = 90
 
-    # --- per-tool clusters, PRIORITY ORDERED (front-to-back) ---
     clusters = _wbk.per_tool_clusters(folder)
     clusters.sort(key=lambda c: (_FRONT_TO_BACK_PRIORITY.get(c["tool"],
                                                              _DEFAULT_PRIORITY),
@@ -315,8 +288,6 @@ def rebuild_workbook(folder: Path, output: Path, verdict: dict | None = None):
                             [(f"{disp} commands", "\n".join(cl["commands"]))],
                             used=_used_titles)
 
-    # --- ORPHANS: text/csv on disk that no tool pattern claimed — capture them
-    #     anyway (the "every file goes in the workbook" guarantee) ---
     orphan_sections = []
     for f in verdict["orphans"]:
         if Path(f).resolve() in claimed:
@@ -327,20 +298,15 @@ def rebuild_workbook(folder: Path, output: Path, verdict: dict | None = None):
         except Exception:  # noqa: BLE001
             orphan_sections.append((f.name, "(could not read)"))
     if orphan_sections:
-        # chunk orphans across sheets so no single sheet is enormous
         for i in range(0, len(orphan_sections), 20):
             _add_text_sheet(wb, f"Orphans {i // 20 + 1}",
                             orphan_sections[i:i + 20], used=_used_titles)
 
-    # Same polish as the final report: colour tabs by category and add a clickable
-    # Contents cover (pinned first; the Verdict tab follows it). Guarded so a
-    # cosmetic failure never costs the rebuilt workbook. These sheets carry no
-    # banner row, so header_rows=1.
     try:
         from . import sheetstyle as _S
         _state = (verdict or {}).get("clean_finish") if verdict else None
-        _sub = ("adjudicator rebuild — CLEAN FINISH" if _state is True
-                else "adjudicator rebuild — UNFINISHED run" if _state is False
+        _sub = ("adjudicator rebuild, CLEAN FINISH" if _state is True
+                else "adjudicator rebuild, UNFINISHED run" if _state is False
                 else "adjudicator rebuild")
         _S.apply_tab_colors(wb)
         _S.build_cover_sheet(
@@ -355,7 +321,6 @@ def rebuild_workbook(folder: Path, output: Path, verdict: dict | None = None):
     wb.save(output)
     return output
 
-
 def _add_text_sheet(wb, title: str, sections: list[tuple[str, str]], used=None):
     """One line per cell (so no cell hits Excel's 32767-char limit)."""
     ws = wb.create_sheet(_safe_title(title, used))
@@ -366,14 +331,13 @@ def _add_text_sheet(wb, title: str, sections: list[tuple[str, str]], used=None):
         for line in (body or "").splitlines():
             ws.cell(row=r, column=1, value=line[:32000])
             r += 1
-        r += 1  # blank spacer between sections
+        r += 1
     ws.column_dimensions["A"].width = 120
-
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="adjudicator",
-        description="ADJUDICATOR — rebuild the workbook from an engagement folder "
+        description="ADJUDICATOR, rebuild the workbook from an engagement folder "
                     "and render a verdict on the run (recovery + audit).")
     p.add_argument("--folder", required=True,
                    help="Engagement output folder to adjudicate.")
@@ -403,7 +367,6 @@ def main(argv=None) -> int:
         print(f"[Adjudicator] rebuild failed: {e}", file=sys.stderr)
         return 1
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

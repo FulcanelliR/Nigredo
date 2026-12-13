@@ -22,7 +22,7 @@ Features:
   - PHASE A: external JavaScript referenced by <script src> is discovered on
     every page, fetched once each (dedup by URL then content hash), saved to
     <domain>/js/, and recorded with full provenance in js/js_manifest.csv.
-    (Requires js_harvest.py in the same folder — hard dependency.)
+    (Requires js_harvest.py in the same folder, hard dependency.)
 """
 
 import asyncio
@@ -44,57 +44,43 @@ from pathlib import Path
 from urllib.parse import urlparse, urljoin
 from patchright.async_api import async_playwright
 
-# PHASE A: external JS discovery + fetch + save (guarded — missing module
-# degrades gracefully instead of crashing the crawl).
 try:
     from js_harvest import JSHarvester, discover_js_urls
     _HAS_JS_HARVEST = True
 except ImportError:
     _HAS_JS_HARVEST = False
-# PHASE A: PHP endpoint fetch + source-disclosure hunt + save (guarded).
 try:
     from php_harvest import PHPHarvester, discover_php_urls
     _HAS_PHP_HARVEST = True
 except ImportError:
     _HAS_PHP_HARVEST = False
-# PHASE A: backend cloud-storage connection finder (guarded).
 try:
     from cloud_harvest import CloudHarvester, discover_cloud_refs
     _HAS_CLOUD_HARVEST = True
 except ImportError:
     _HAS_CLOUD_HARVEST = False
-# PHASE A: login-portal detection (content-analysis, zero extra requests)
 try:
     from login_detect import detect_login, LoginRegistry
     _HAS_LOGIN_DETECT = True
 except ImportError:
     _HAS_LOGIN_DETECT = False
 
-# ---------------- Configuration ----------------
-
-DEFAULT_RATE_LIMIT = 0.3       # seconds, per-worker
+DEFAULT_RATE_LIMIT = 0.3
 DEFAULT_NUM_WORKERS = 10
-CHECKPOINT_INTERVAL = 250      # pages between checkpoint snapshots
+CHECKPOINT_INTERVAL = 250
 
-# Adaptive rate limit ladder (seconds). Index 0 is the configured base rate.
-# Values above index 0 form the escalation ladder. 2.0s is the ceiling.
 RATE_LIMIT_LADDER = [0.3, 0.5, 1.0, 2.0]
 RATE_LIMIT_CEILING = 2.0
 
-# Sliding window for the global 429 trigger
-RATE_WINDOW_SIZE = 20          # last N requests tracked
-RATE_WINDOW_TRIGGER_429 = 8    # 8 of 20 = 40% triggers escalation
-RECOVERY_SUCCESS_STREAK = 50   # consecutive successes to step back down
+RATE_WINDOW_SIZE = 20
+RATE_WINDOW_TRIGGER_429 = 8
+RECOVERY_SUCCESS_STREAK = 50
 
-# Ceiling behavior: when stuck at max rate with still-high failures
-CEILING_PAUSE_SECONDS = 60     # all workers pause this long
-CEILING_WARN_INTERVAL = 30     # seconds between "still hitting 429s" warnings
+CEILING_PAUSE_SECONDS = 60
+CEILING_WARN_INTERVAL = 30
 
-# Per-worker 429 cooldown
 WORKER_COOLDOWN_SHORT = 10
 
-# Multi-label public suffixes (partial PSL) so registrable-domain extraction works
-# for the common ccTLDs (foo.co.uk -> foo.co.uk, not co.uk). Falls back to last-2.
 _MULTI_SUFFIXES = frozenset({
     "co.uk", "org.uk", "gov.uk", "ac.uk", "me.uk", "net.uk", "sch.uk", "ltd.uk",
     "plc.uk", "com.au", "net.au", "org.au", "gov.au", "edu.au", "co.nz", "org.nz",
@@ -104,7 +90,6 @@ _MULTI_SUFFIXES = frozenset({
     "or.kr", "go.kr", "com.sg", "gov.sg", "com.hk", "gov.hk", "com.ua", "gov.ua",
     "co.il", "org.il", "gov.il", "com.ar", "gob.ar", "com.co", "gov.co",
 })
-
 
 def _registrable_domain(host: str) -> str:
     """Primary (registrable) domain: www.business.com -> business.com,
@@ -118,29 +103,25 @@ def _registrable_domain(host: str) -> str:
         return '.'.join(labels[-3:])
     return '.'.join(labels[-2:])
 WORKER_COOLDOWN_LONG = 30
-WORKER_COOLDOWN_ESCALATE_WINDOW = 60  # 2nd 429 within this many seconds -> long
+WORKER_COOLDOWN_ESCALATE_WINDOW = 60
 
 DOWNLOAD_EXTENSIONS = {'.pdf', '.doc', '.docx', '.xlsx', '.xls', '.ppt', '.pptx'}
 
-# Non-navigable resources we should never feed to page.goto.
-# Recorded as "Skipped Link" rows in the CSV for manual review.
 NON_NAVIGABLE_INTERESTING = {
-    '.vcf',                                  # contact cards
-    '.zip', '.tar', '.gz', '.tgz', '.7z', '.rar', '.bz2',  # archives
-    '.dmg', '.iso', '.exe', '.msi', '.apk', '.deb', '.rpm',  # binaries / installers
-    '.csv', '.tsv', '.json', '.xml', '.txt',  # data files (often interesting)
-    '.rtf', '.odt', '.ods', '.odp',           # other office formats
-    '.epub', '.mobi',                         # ebooks
+    '.vcf',
+    '.zip', '.tar', '.gz', '.tgz', '.7z', '.rar', '.bz2',
+    '.dmg', '.iso', '.exe', '.msi', '.apk', '.deb', '.rpm',
+    '.csv', '.tsv', '.json', '.xml', '.txt',
+    '.rtf', '.odt', '.ods', '.odp',
+    '.epub', '.mobi',
 }
 
-# Media / asset extensions: silently skip from CSV, only note in error log.
 NON_NAVIGABLE_MEDIA = {
     '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.svg', '.webp', '.ico', '.tiff', '.tif',
     '.mp3', '.mp4', '.wav', '.ogg', '.m4a', '.m4v', '.mov', '.avi', '.wmv', '.flv', '.webm', '.mkv',
     '.css', '.js', '.mjs', '.map',
     '.woff', '.woff2', '.ttf', '.otf', '.eot',
 }
-
 
 def _url_extension(url: str) -> str:
     """Return the lowercase extension of the path portion of a URL, or ''."""
@@ -150,118 +131,105 @@ def _url_extension(url: str) -> str:
     except Exception:
         return ''
 
-# CDN / cloud-storage suffixes that may legitimately host a target's files.
-# Matched as case-insensitive suffixes against the URL's netloc.
 ALLOWED_CDN_SUFFIXES = {
-    # ---- Generic cloud / CDN infrastructure ----
-    'cloudfront.net',          # AWS CloudFront
-    'amazonaws.com',           # AWS S3 / general
-    'azureedge.net',           # Azure CDN
-    'azurefd.net',             # Azure Front Door
-    'blob.core.windows.net',   # Azure Blob storage
-    'azurewebsites.net',       # Azure App Service
-    'googleusercontent.com',   # Google user content
-    'storage.googleapis.com',  # Google Cloud Storage
-    'appspot.com',             # Google App Engine
-    'firebasestorage.googleapis.com',  # Firebase storage
-    'akamaihd.net',            # Akamai
-    'akamaized.net',           # Akamai
-    'akamai.net',              # Akamai
-    'edgekey.net',             # Akamai edge
-    'edgesuite.net',           # Akamai edge
-    'fastly.net',              # Fastly
-    'fastlylb.net',            # Fastly
-    'cloudflare.com',          # Cloudflare
-    'cloudflare.net',          # Cloudflare
-    'r2.cloudflarestorage.com',  # Cloudflare R2
-    'cdn77.org',               # CDN77
-    'stackpathcdn.com',        # StackPath
-    'stackpathdns.com',        # StackPath
-    'kxcdn.com',               # KeyCDN
-    'bunnycdn.com',            # Bunny CDN
-    'b-cdn.net',               # Bunny CDN
-    'jsdelivr.net',            # jsDelivr
-    'cdninstagram.com',        # Meta
-    # ---- Static-site / app hosting ----
+    'cloudfront.net',
+    'amazonaws.com',
+    'azureedge.net',
+    'azurefd.net',
+    'blob.core.windows.net',
+    'azurewebsites.net',
+    'googleusercontent.com',
+    'storage.googleapis.com',
+    'appspot.com',
+    'firebasestorage.googleapis.com',
+    'akamaihd.net',
+    'akamaized.net',
+    'akamai.net',
+    'edgekey.net',
+    'edgesuite.net',
+    'fastly.net',
+    'fastlylb.net',
+    'cloudflare.com',
+    'cloudflare.net',
+    'r2.cloudflarestorage.com',
+    'cdn77.org',
+    'stackpathcdn.com',
+    'stackpathdns.com',
+    'kxcdn.com',
+    'bunnycdn.com',
+    'b-cdn.net',
+    'jsdelivr.net',
+    'cdninstagram.com',
     'netlify.app',
     'vercel.app',
     'github.io',
-    'githubusercontent.com',   # GitHub raw/user content
-    'pages.dev',               # Cloudflare Pages
-    'wpengine.com',            # WP Engine
-    'wp.com',                  # WordPress.com / Jetpack CDN
+    'githubusercontent.com',
+    'pages.dev',
+    'wpengine.com',
+    'wp.com',
     'wordpress.com',
-    'squarespace.com',         # Squarespace
-    'squarespace-cdn.com',     # Squarespace CDN
-    'wixstatic.com',           # Wix static assets
-    'wixsite.com',             # Wix
-    'weebly.com',              # Weebly
-    'editmysite.com',          # Weebly assets
-    # ---- Document / file hosting services ----
-    'box.com',                 # Box
-    'boxcloud.com',            # Box content
-    'dropbox.com',             # Dropbox
-    'dropboxusercontent.com',  # Dropbox content
-    'sharepoint.com',          # Microsoft SharePoint
-    '1drv.com',                # OneDrive
-    'docs.google.com',         # Google Docs/Drive (public links)
-    'drive.google.com',        # Google Drive
-    'scribd.com',              # Scribd
-    'issuu.com',               # Issuu
-    'smartsheet.com',          # Smartsheet
-    'filestackcontent.com',    # Filestack
-    'cloudinary.com',          # Cloudinary
-    'res.cloudinary.com',      # Cloudinary delivery
-    'imgix.net',               # imgix
-    # ---- Adobe-managed CDNs ----
+    'squarespace.com',
+    'squarespace-cdn.com',
+    'wixstatic.com',
+    'wixsite.com',
+    'weebly.com',
+    'editmysite.com',
+    'box.com',
+    'boxcloud.com',
+    'dropbox.com',
+    'dropboxusercontent.com',
+    'sharepoint.com',
+    '1drv.com',
+    'docs.google.com',
+    'drive.google.com',
+    'scribd.com',
+    'issuu.com',
+    'smartsheet.com',
+    'filestackcontent.com',
+    'cloudinary.com',
+    'res.cloudinary.com',
+    'imgix.net',
     'adobeaemcloud.com',
     'adobedtm.com',
     'adobeio-static.net',
-    # ---- K-12 / education CMS & file-hosting platforms ----
-    'thrillshare.com',         # Apptegy / Thrillshare
-    'apptegy.com',             # Apptegy
-    'finalsite.com',           # Finalsite
-    'finalsitecdn.com',        # Finalsite CDN
-    'fs-cdn.net',              # Finalsite CDN (alt)
-    'edlio.com',               # Edlio
-    'edliocdn.com',            # Edlio CDN
-    'edliostatic.com',         # Edlio static
-    'schoolmessenger.com',     # SchoolMessenger
-    'schoolwires.com',         # Blackboard / Schoolwires
-    'blackboard.com',          # Blackboard
-    'campussuite.com',         # Campus Suite
-    'campussuitecdn.com',      # Campus Suite CDN
-    'schoolblocks.com',        # SchoolBlocks
-    'schoolinsites.com',       # SchoolInsites
-    'sharpschool.com',         # SharpSchool
-    'catapultcms.com',         # Catapult CMS
-    'gabbart.com',             # Gabbart Communications
-    'edlioschool.com',         # Edlio (alt)
-    'parentlink.net',          # ParentLink
-    'blackboardcdn.com',       # Blackboard CDN
+    'thrillshare.com',
+    'apptegy.com',
+    'finalsite.com',
+    'finalsitecdn.com',
+    'fs-cdn.net',
+    'edlio.com',
+    'edliocdn.com',
+    'edliostatic.com',
+    'schoolmessenger.com',
+    'schoolwires.com',
+    'blackboard.com',
+    'campussuite.com',
+    'campussuitecdn.com',
+    'schoolblocks.com',
+    'schoolinsites.com',
+    'sharpschool.com',
+    'catapultcms.com',
+    'gabbart.com',
+    'edlioschool.com',
+    'parentlink.net',
+    'blackboardcdn.com',
 }
 
-# ---- Heuristic CDN detection ----
-# When an off-domain document URL is NOT on the allowlist, the second pass
-# fetches its response headers and checks for these CDN fingerprints.
-# header name (lowercase) -> optional substring that must appear in the value.
-# A value of None means "presence of the header alone is a signal."
 HEURISTIC_CDN_HEADER_SIGNALS = {
-    'x-cache': None,            # Varnish / CloudFront / Fastly
-    'x-served-by': None,        # Fastly
-    'x-cache-hits': None,       # Fastly
-    'cf-ray': None,             # Cloudflare
-    'cf-cache-status': None,    # Cloudflare
-    'x-amz-cf-id': None,        # CloudFront
-    'x-amz-cf-pop': None,       # CloudFront
-    'x-fastly-request-id': None,  # Fastly
-    'x-akamai-transformed': None,  # Akamai
-    'x-edge-location': None,    # generic edge
-    'x-cdn': None,              # generic CDN header
-    'x-cache-status': None,     # generic
+    'x-cache': None,
+    'x-served-by': None,
+    'x-cache-hits': None,
+    'cf-ray': None,
+    'cf-cache-status': None,
+    'x-amz-cf-id': None,
+    'x-amz-cf-pop': None,
+    'x-fastly-request-id': None,
+    'x-akamai-transformed': None,
+    'x-edge-location': None,
+    'x-cdn': None,
+    'x-cache-status': None,
     'fastly-debug-digest': None,
 }
-# 'via' and 'server' headers checked separately for these substrings:
 HEURISTIC_CDN_VIA_SUBSTRINGS = (
     'cloudfront', 'varnish', 'fastly', 'akamai', 'cache', 'cloudflare',
 )
@@ -270,15 +238,11 @@ HEURISTIC_CDN_SERVER_SUBSTRINGS = (
     'gse', 'gws', 'fastly', 'nginx-cdn', 'bunnycdn', 'keycdn',
 )
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
-
-# ---------------- Adaptive rate limiter ----------------
 
 class AdaptiveRateLimiter:
     """
@@ -292,13 +256,12 @@ class AdaptiveRateLimiter:
 
     def __init__(self, base_rate: float, error_logger):
         self.error_logger = error_logger
-        # Clamp base into the ladder if needed
         self.ladder = list(RATE_LIMIT_LADDER)
         if base_rate not in self.ladder:
             self.ladder = sorted(set(self.ladder + [base_rate]))
         self.base_index = self.ladder.index(base_rate) if base_rate in self.ladder else 0
         self.level = self.base_index
-        self.outcomes = deque(maxlen=RATE_WINDOW_SIZE)  # True=success, False=429
+        self.outcomes = deque(maxlen=RATE_WINDOW_SIZE)
         self.success_streak = 0
         self.last_ceiling_warn = 0.0
         self.last_ceiling_pause = 0.0
@@ -319,27 +282,23 @@ class AdaptiveRateLimiter:
             self.outcomes.append(success)
             if success:
                 self.success_streak += 1
-                # Recovery: step down after a sustained success streak
                 if self.success_streak >= RECOVERY_SUCCESS_STREAK and self.level > self.base_index:
                     self.level -= 1
                     self.success_streak = 0
                     logger.info(f"[rate-limit] recovering: per-worker delay -> {self.current_delay}s")
             else:
                 self.success_streak = 0
-                # Escalate if 429 rate over threshold in current window
                 if len(self.outcomes) >= RATE_WINDOW_SIZE:
                     fails = sum(1 for o in self.outcomes if not o)
                     if fails >= RATE_WINDOW_TRIGGER_429 and not self.at_ceiling:
                         old = self.current_delay
                         self.level = min(self.level + 1, len(self.ladder) - 1)
-                        # Clear window so we don't immediately re-escalate
                         self.outcomes.clear()
                         logger.warning(
                             f"[rate-limit] {fails}/{RATE_WINDOW_SIZE} recent requests 429'd "
                             f"-- per-worker delay {old}s -> {self.current_delay}s"
                         )
 
-                # Ceiling behavior: pause-all + periodic warnings
                 if self.at_ceiling:
                     now = time.time()
                     fails = sum(1 for o in self.outcomes if not o)
@@ -367,9 +326,6 @@ class AdaptiveRateLimiter:
                 return
             await asyncio.sleep(min(remaining, 1.0))
 
-
-# ---------------- Per-worker cooldown ----------------
-
 class WorkerCooldown:
     """Tracks cooldown state for a single worker."""
 
@@ -393,52 +349,48 @@ class WorkerCooldown:
         await asyncio.sleep(sleep_s)
         return sleep_s
 
-
-# ---------------- Crawler ----------------
-
 class WebCrawler:
     def __init__(self, rate_limit: float, num_workers: int,
                  proxy: str = "", stealth: bool = False,
                  show_browser: bool = False):
         self.base_rate = rate_limit
         self.num_workers = num_workers
-        self.proxy = proxy or ""       # one proxy for all request paths; "" = direct
-        self.stealth = stealth         # --stealth: real Chrome, persistent ctx, headed, no-viewport
-        self.show_browser = show_browser  # --show-browser: show the window instead of hiding it in Xvfb
-        self.stop_requested = False    # set by Ctrl-C: stop CRAWLING gracefully
+        self.proxy = proxy or ""
+        self.stealth = stealth
+        self.show_browser = show_browser
+        self.stop_requested = False
         self.base_domain = None
         self.output_dir = None
         self.documents_dir = None
-        self.cdn_documents_dir = None     # documents/cdn/ for CDN-hosted files
+        self.cdn_documents_dir = None
         self.csv_path = None
         self.shard_paths = []
         self.errors_log_path = None
-        self.downloaded_files = []        # target-domain + known-CDN inline downloads
-        self.cdn_downloaded_files = []    # files pulled in the second pass
-        self.deferred_unknown_docs = {}   # url -> source_page_url (off-domain, not allowlisted)
-        self.js_harvester = None          # PHASE A: set in setup_directories()
-        self.php_harvester = None         # PHASE A: PHP source hunt (set in setup)
-        self.cloud_harvester = None       # PHASE A: cloud-storage connections (set in setup)
-        self.login_registry = LoginRegistry() if _HAS_LOGIN_DETECT else None  # login portals
-        self.jsluice_secret_flag = False  # PHASE B: jsluice found secrets? (Y/N)
-        self.semgrep_finding_count = 0    # PHASE B: semgrep PHP findings
-        self.semgrep_high_count = 0       # PHASE B: semgrep high-severity findings
-        self.retirejs_count = 0           # PHASE B: retire.js JS-lib findings
-        self.retirejs_high = 0            # PHASE B: retire.js high/critical
-        self.login_portal_count = 0       # PHASE A: login portals detected
+        self.downloaded_files = []
+        self.cdn_downloaded_files = []
+        self.deferred_unknown_docs = {}
+        self.js_harvester = None
+        self.php_harvester = None
+        self.cloud_harvester = None
+        self.login_registry = LoginRegistry() if _HAS_LOGIN_DETECT else None
+        self.jsluice_secret_flag = False
+        self.semgrep_finding_count = 0
+        self.semgrep_high_count = 0
+        self.retirejs_count = 0
+        self.retirejs_high = 0
+        self.login_portal_count = 0
         self.file_hashes = set()
         self.pages_since_checkpoint = 0
         self.mime = magic.Magic(mime=True)
         self.has_exiftool = shutil.which('exiftool') is not None
 
-        # Locks (kept minimal: only for genuinely shared mutable state)
         self.file_hashes_lock = asyncio.Lock()
         self.downloaded_files_lock = asyncio.Lock()
         self.pages_crawled_lock = asyncio.Lock()
         self.errors_log_lock = asyncio.Lock()
         self.deferred_lock = asyncio.Lock()
 
-        self.rate_limiter = None  # set in scrape_website
+        self.rate_limiter = None
 
         self.ALLOWED_MIME_TYPES = {
             '.pdf':  ['application/pdf'],
@@ -450,17 +402,9 @@ class WebCrawler:
             '.pptx': ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
         }
 
-    # ---------- Domain helpers ----------
-
     def _is_target_domain(self, netloc: str) -> bool:
         if not netloc:
             return False
-        # Compare at the PRIMARY (registrable) domain level: EVERY subdomain of the
-        # target's primary domain is on-domain (www., api., files., the bare apex).
-        # Only a genuinely DIFFERENT primary domain (business.com -> charity.org /
-        # agency.gov) is off-domain. Fixes the bug where a www./subdomain SEED made
-        # sibling subdomains + the apex look external (and got skipped by the crawler
-        # AND mislabeled as External Documents).
         return (_registrable_domain(netloc)
                 == _registrable_domain(self.base_domain))
 
@@ -478,8 +422,6 @@ class WebCrawler:
             return 'cdn'
         return None
 
-    # ---------- Setup ----------
-
     def _normalize_url(self, url: str) -> str:
         """Canonicalize a URL so the same page in different forms de-dupes to
         ONE entry in visited_urls. Fixes the 'crawled the landing page twice'
@@ -492,18 +434,15 @@ class WebCrawler:
             return url
         scheme = (p.scheme or "https").lower()
         netloc = p.netloc.lower()
-        # drop default ports
         if netloc.endswith(":80") and scheme == "http":
             netloc = netloc[:-3]
         elif netloc.endswith(":443") and scheme == "https":
             netloc = netloc[:-4]
         path = p.path or "/"
-        # strip a single trailing slash (but keep root as "/")
         if len(path) > 1 and path.endswith("/"):
             path = path.rstrip("/")
         if not path:
             path = "/"
-        # keep query (different query = different page), drop fragment
         norm = f"{scheme}://{netloc}{path}"
         if p.query:
             norm += f"?{p.query}"
@@ -519,23 +458,17 @@ class WebCrawler:
         self.cdn_documents_dir = self.documents_dir / 'cdn'
         self.cdn_documents_dir.mkdir(exist_ok=True)
         self.csv_path = self.output_dir / 'raw.csv'
-        # Per-run timestamped log (error_YYMMDDHHMM.log) so re-runs / resumes on
-        # the same domain NEVER overwrite a previous run's errors.
         self.errors_log_path = self.output_dir / f'error_{datetime.now():%y%m%d%H%M}.log'
-        # PHASE A: JS harvester saves external .js into <domain>/js/ (guarded)
         if _HAS_JS_HARVEST:
             self.js_harvester = JSHarvester(
                 self.output_dir,
                 rate_delay=self.base_rate,
-                proxy=self.proxy,             # one proxy for all request paths
+                proxy=self.proxy,
                 is_target_domain=self._is_target_domain,
             )
         else:
             self.js_harvester = None
-            logger.info("[phase-a] js_harvest module not found — JS harvest disabled")
-        # PHASE A: PHP harvester saves .php into <domain>/php/, confirmed source
-        # into <domain>/php/source/ (semgrep's target). Variant-hunt on by
-        # default — it's what feeds real source to semgrep. (guarded)
+            logger.info("[phase-a] js_harvest module not found, JS harvest disabled")
         if _HAS_PHP_HARVEST:
             self.php_harvester = PHPHarvester(
                 self.output_dir,
@@ -546,10 +479,7 @@ class WebCrawler:
             )
         else:
             self.php_harvester = None
-            logger.info("[phase-a] php_harvest module not found — PHP harvest disabled")
-        # PHASE A: cloud-storage connection finder. Detects S3/GCS/Azure/R2/Spaces/
-        # B2/Wasabi/Firebase references in page + JS content, then probes
-        # target-linked buckets for public access. (guarded)
+            logger.info("[phase-a] php_harvest module not found, PHP harvest disabled")
         if _HAS_CLOUD_HARVEST:
             self.cloud_harvester = CloudHarvester(
                 self.output_dir,
@@ -560,9 +490,7 @@ class WebCrawler:
             )
         else:
             self.cloud_harvester = None
-            logger.info("[phase-a] cloud_harvest module not found — cloud scan disabled")
-        # Fresh per-run file (append mode: a same-minute re-run adds to it rather
-        # than truncating, so errors are always preserved across crashes/restarts).
+            logger.info("[phase-a] cloud_harvest module not found, cloud scan disabled")
         with open(self.errors_log_path, 'a', encoding='utf-8') as f:
             f.write(f"# Error log started {datetime.now().isoformat()}\n")
 
@@ -571,15 +499,12 @@ class WebCrawler:
 
     def _init_shard(self, worker_id: int) -> Path:
         path = self._shard_path(worker_id)
-        # Fresh file with header
         with open(path, 'w', newline='', encoding='utf-8') as f:
             w = csv.writer(f)
             w.writerow(["Category", "Detail", "Source URL", "Local Path", "Notes"])
         if path not in self.shard_paths:
             self.shard_paths.append(path)
         return path
-
-    # ---------- Logging ----------
 
     async def _log_error(self, kind: str, url: str, detail: str):
         line = f"{datetime.now().isoformat()}\t{kind}\t{url}\t{detail}\n"
@@ -589,8 +514,6 @@ class WebCrawler:
                     await f.write(line)
             except Exception as e:
                 logger.error(f"Failed writing error log: {e}")
-
-    # ---------- Extraction ----------
 
     async def extract_emails(self, text: str) -> set:
         email_pattern = r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
@@ -621,8 +544,6 @@ class WebCrawler:
         for pattern in api_key_patterns:
             keys_found.update(re.findall(pattern, text))
         return keys_found
-
-    # ---------- File handling ----------
 
     async def verify_file_type(self, file_path: Path, expected_extension: str) -> bool:
         try:
@@ -660,7 +581,6 @@ class WebCrawler:
         """
         host_class = self._classify_file_host(url)
         if host_class is None:
-            # Unknown off-domain document: defer for heuristic checking later.
             async with self.deferred_lock:
                 if url not in self.deferred_unknown_docs:
                     self.deferred_unknown_docs[url] = source_page
@@ -747,8 +667,6 @@ class WebCrawler:
             record_failure(f"{e.__class__.__name__}")
             return False
 
-    # ---------- Metadata ----------
-
     async def scan_metadata(self, shard_writer, files=None, category="Metadata"):
         if not self.has_exiftool:
             logger.info("Exiftool not found, skipping metadata scan")
@@ -773,8 +691,6 @@ class WebCrawler:
                 ])
             except Exception as e:
                 await self._log_error("metadata-error", file_info['url'], str(e))
-
-    # ---------- Heuristic CDN detection (second pass) ----------
 
     async def _detect_cdn_via_headers(self, url: str, session) -> str | None:
         """
@@ -804,10 +720,9 @@ class WebCrawler:
                 if signal:
                     return signal
         except Exception:
-            pass  # some hosts reject HEAD; fall through to GET
+            pass
 
         try:
-            # Ranged GET to avoid pulling the whole file just for headers
             async with session.get(url, headers={'Range': 'bytes=0-0'},
                                    proxy=self.proxy or None) as resp:
                 return await _examine(resp.headers)
@@ -830,24 +745,14 @@ class WebCrawler:
             logger.info("No off-domain (external) documents to log.")
             return
 
-        # Operator policy: these are off-domain AND not on the CDN allowlist, i.e.
-        # THIRD-PARTY content (e.g. apple.com, *.gov). They are frequently served
-        # via a CDN, but they belong to ANOTHER site, not the target's CDN — so we
-        # do NOT download them (no traffic to out-of-scope third parties) and we do
-        # NOT header-probe them (that probe mislabeled CDN-fronted external sites as
-        # "CDN Document"). We LOG each as an "External Document" with its source host
-        # so the analyst can audit which, if any, are worth a manual look.
         logger.info(f"Logging {len(deferred)} off-domain EXTERNAL document URL(s) "
-                    f"(third-party content — recorded, not downloaded).")
+                    f"(third-party content, recorded, not downloaded).")
         for url, source_page in deferred.items():
             netloc = urlparse(url).netloc
             shard_writer.writerow([
                 "External Document", url, source_page, "",
                 f"Off-domain / third-party host: {netloc} (not downloaded)"
             ])
-
-
-    # ---------- Page scraping ----------
 
     async def find_documents(self, page) -> list:
         try:
@@ -867,13 +772,8 @@ class WebCrawler:
         Scrape a single page. Returns (emails, api_keys, new_links).
         Records request outcome with the rate limiter.
         """
-        # Defensive guard: never navigate the browser to a non-HTML resource.
-        # These should be filtered before enqueue, but check again here in case
-        # something slipped past (e.g. from the initial start_url or a redirect).
         ext = _url_extension(url)
         if ext in DOWNLOAD_EXTENSIONS:
-            # A document URL ended up in the crawl queue. Try to download it
-            # via aiohttp instead of navigating the browser to it.
             async with aiohttp.ClientSession() as session:
                 await self.download_file(url, session, shard_writer, source_page=url)
             return (set(), set(), set())
@@ -894,7 +794,6 @@ class WebCrawler:
             response = await page.goto(url, timeout=30000)
             status = response.status if response else None
 
-            # 429 handling at the page-fetch level
             if status == 429:
                 retry_after = None
                 try:
@@ -913,16 +812,12 @@ class WebCrawler:
                 pass
 
             content = await page.content()
-            # PHASE A: note every <script src> on this page for later fetching
             if self.js_harvester is not None:
                 self.js_harvester.note_urls(discover_js_urls(content, url), url)
-            # PHASE A: note every .php endpoint referenced on this page
             if self.php_harvester is not None:
                 self.php_harvester.note_urls(discover_php_urls(content, url), url)
-            # PHASE A: note backend cloud-storage connections referenced on this page
             if self.cloud_harvester is not None:
                 self.cloud_harvester.note_refs(discover_cloud_refs(content, url), url)
-            # PHASE A: login-portal detection (content-analysis, no extra requests)
             if self.login_registry is not None:
                 try:
                     title = await page.title()
@@ -954,20 +849,13 @@ class WebCrawler:
                     continue
                 link_ext = _url_extension(absolute)
 
-                # Document links: never navigated by the browser.
-                # find_documents() above already routed same-page docs to the
-                # downloader (which downloads known hosts and defers unknown
-                # off-domain ones). Anything caught here that wasn't handled is
-                # deferred too, so it gets a heuristic check in the second pass.
                 if link_ext in DOWNLOAD_EXTENSIONS:
                     if self._classify_file_host(absolute) is None:
                         async with self.deferred_lock:
                             if absolute not in self.deferred_unknown_docs:
                                 self.deferred_unknown_docs[absolute] = url
-                    # Don't enqueue.
                     continue
 
-                # Non-navigable but interesting -> record for manual review.
                 if link_ext in NON_NAVIGABLE_INTERESTING:
                     shard_writer.writerow([
                         "Skipped Link", absolute, url, "",
@@ -975,27 +863,22 @@ class WebCrawler:
                     ])
                     continue
 
-                # Media / asset extensions -> silent, error log only.
                 if link_ext in NON_NAVIGABLE_MEDIA:
                     await self._log_error("skipped-media", absolute, f"from={url}")
                     continue
 
-                # Normal page: enqueue if on target domain (normalized so the
-                # same page in different URL forms doesn't get crawled twice).
                 if self._is_target_domain(parsed.netloc):
                     valid_links.add(self._normalize_url(absolute))
             return (emails_found, api_keys_found, valid_links)
         except Exception as e:
             await self._log_error("scrape-error", url, f"{e.__class__.__name__}: {e}")
-            await self.rate_limiter.record_outcome(True, status=None)  # don't penalize rate for non-429 issues
+            await self.rate_limiter.record_outcome(True, status=None)
             return (set(), set(), set())
-
-    # ---------- Worker ----------
 
     async def worker(self, worker_id: int, browser, queue: asyncio.Queue,
                      visited_urls: set, pages_crawled: list, stop_event: asyncio.Event):
         shard_path = self._init_shard(worker_id)
-        shard_file = open(shard_path, 'a', newline='', encoding='utf-8', buffering=1)  # line-buffered
+        shard_file = open(shard_path, 'a', newline='', encoding='utf-8', buffering=1)
         shard_writer = csv.writer(shard_file)
         cooldown = WorkerCooldown()
 
@@ -1010,15 +893,12 @@ class WebCrawler:
 
         try:
             while not stop_event.is_set():
-                # graceful stop: operator hit Ctrl-C. Stop pulling NEW pages;
-                # in-flight pages in other workers finish on their own.
                 if self.stop_requested:
                     break
 
                 try:
                     url = await asyncio.wait_for(queue.get(), timeout=2.0)
                 except asyncio.TimeoutError:
-                    # queue empty for 2s -> this worker is done (site exhausted)
                     break
 
                 try:
@@ -1034,7 +914,6 @@ class WebCrawler:
                         if do_checkpoint:
                             self.pages_since_checkpoint = 0
 
-                    # Per-worker pacing
                     delay = self.rate_limiter.current_delay
                     elapsed = time.time() - last_request_at
                     if elapsed < delay:
@@ -1043,7 +922,6 @@ class WebCrawler:
 
                     _, _, new_links = await self.scrape_page(page, url, shard_writer, cooldown)
 
-                    # don't enqueue new work once a stop was requested
                     if not self.stop_requested:
                         for link in new_links:
                             if self._normalize_url(link) not in visited_urls:
@@ -1069,16 +947,12 @@ class WebCrawler:
             except Exception:
                 pass
 
-    # ---------- Checkpoint ----------
-
     async def checkpoint(self):
         """Copy each shard to a .checkpoint sibling. Cheap; shards are already on disk."""
         try:
             for shard in self.shard_paths:
                 ckpt = shard.with_suffix(shard.suffix + '.checkpoint')
                 shutil.copyfile(shard, ckpt)
-            # FW-8: persist the crawl frontier (visited + pending) so a crash /
-            # Ctrl-C can resume instead of re-crawling from the seed.
             try:
                 import json as _json
                 q = getattr(self, "_queue_ref", None)
@@ -1095,14 +969,9 @@ class WebCrawler:
         except Exception as e:
             logger.error(f"Checkpoint error: {e}")
 
-    # ---------- Orchestrate ----------
-
     async def scrape_website(self, start_url: str):
         self.setup_directories(start_url)
         self.rate_limiter = AdaptiveRateLimiter(self.base_rate, self._log_error)
-        # FW-8: real intra-crawl resume. If a frontier.json from a prior run of the
-        # SAME seed exists, reload the visited set + pending queue and continue,
-        # instead of re-crawling from page 1 (crawls routinely hit 10k+ pages).
         seed_norm = self._normalize_url(start_url)
         queue = asyncio.Queue()
         visited_urls = set()
@@ -1113,14 +982,6 @@ class WebCrawler:
                 import json as _json
                 _fr = _json.loads(_fpath.read_text())
                 _pending = list(_fr.get("pending", []))
-                # Only RESUME when the same seed has REAL pending work left, i.e.
-                # the prior run was interrupted mid-crawl. A COMPLETED crawl leaves
-                # visited=<everything>, pending=[] — reloading that made the run
-                # start with an empty queue against a fully-visited set and crawl
-                # nothing (stopping after ~1 page). That stale-completed frontier is
-                # exactly what made every previously-crawled target do 1 page on the
-                # next run. So: resume only if pending is non-empty; otherwise start
-                # fresh from the seed (and drop the stale frontier).
                 if _fr.get("seed") == seed_norm and _pending:
                     visited_urls = set(_fr.get("visited", []))
                     for _u in _pending:
@@ -1130,8 +991,6 @@ class WebCrawler:
                         logger.info(f"[resume] frontier loaded: {len(visited_urls)} "
                                     f"visited, {queue.qsize()} pending")
                 else:
-                    # completed or different-seed frontier: don't resume; clear it
-                    # so this fresh crawl writes its own.
                     try:
                         _fpath.unlink()
                     except OSError:
@@ -1146,9 +1005,6 @@ class WebCrawler:
         pages_crawled = [0]
         stop_event = asyncio.Event()
 
-        # Graceful stop: first Ctrl-C stops CRAWLING (workers stop pulling new
-        # pages, in-flight pages finish), then the final stages (JS harvest,
-        # Phase B, report) run to completion. A second Ctrl-C hard-aborts.
         import signal
         loop = asyncio.get_event_loop()
 
@@ -1166,22 +1022,15 @@ class WebCrawler:
             loop.add_signal_handler(signal.SIGINT, _request_stop)
             _sig_installed = True
         except (NotImplementedError, RuntimeError):
-            # add_signal_handler not available on some platforms (e.g. Windows);
-            # fall back to default KeyboardInterrupt behavior.
             _sig_installed = False
 
-        # --stealth uses a HEADED browser. By default we hide it in an INVISIBLE
-        # virtual display (Xvfb) so it renders off-screen — no window, no keyboard/
-        # mouse grab, identical on a desktop or a headless box. --show-browser skips
-        # this to put the real window on screen. Falls back to a visible window if
-        # Xvfb / pyvirtualdisplay aren't installed (setup.sh installs them).
         _vdisp = None
         if self.stealth and not self.show_browser:
             try:
                 from pyvirtualdisplay import Display
                 _vdisp = Display(visible=False, size=(1920, 1080))
                 _vdisp.start()
-                logger.info("[stealth] invisible virtual display started (Xvfb) — headed "
+                logger.info("[stealth] invisible virtual display started (Xvfb), headed "
                             "Chrome renders off-screen; no window or input grab.")
             except Exception as _e:
                 logger.warning(f"[stealth] couldn't start a virtual display ({_e}); the "
@@ -1192,12 +1041,6 @@ class WebCrawler:
         try:
             async with async_playwright() as p:
                 if self.stealth:
-                    # Patchright authors' recommended "completely undetected" config:
-                    # REAL Chrome (channel="chrome"), PERSISTENT context, HEADED,
-                    # native resolution. launch_persistent_context returns a context
-                    # with the same .new_page()/.close() the workers use, so only this
-                    # branch differs. Needs `patchright install chrome` + a display
-                    # (wrap in `xvfb-run` on a headless server).
                     _profile = str(self.output_dir / ".chrome-profile")
                     _kw = {"user_data_dir": _profile, "channel": "chrome",
                            "headless": False, "no_viewport": True}
@@ -1251,8 +1094,6 @@ class WebCrawler:
                     pass
             await self.finalize_csv()
 
-    # ---------- Phase B: JS analysis (secrets + jsluice) ----------
-
     async def _run_phase_b(self, shard_writer):
         """Post-crawl analysis of the harvested JS files:
           - secret_scan: our regex/entropy secret detector (Gitleaks+SecretFinder
@@ -1266,7 +1107,6 @@ class WebCrawler:
             logger.info("[phase-b] no saved JS files to analyze (PHP/semgrep "
                         "still runs below)")
 
-        # --- our own regex secret scan (JS) ---
         if js_paths:
             try:
                 from secret_scan import scan_folder
@@ -1279,7 +1119,6 @@ class WebCrawler:
             except Exception as e:  # noqa: BLE001
                 logger.error(f"[phase-b] secret scan error: {e}")
 
-        # --- jsluice (external Go tool) ---
         if js_paths:
             try:
                 from jsluice_scan import (jsluice_available, run_urls,
@@ -1303,7 +1142,6 @@ class WebCrawler:
             except Exception as e:  # noqa: BLE001
                 logger.error(f"[phase-b] jsluice error: {e}")
 
-        # --- semgrep over confirmed PHP source (php/source/) ---
         try:
             import semgrep_scan
             if self.php_harvester is not None:
@@ -1322,7 +1160,6 @@ class WebCrawler:
         except Exception as e:  # noqa: BLE001
             logger.error(f"[phase-b] semgrep error: {e}")
 
-        # --- retire.js over the downloaded JS (js/) ---
         if js_paths:
             try:
                 import retirejs_scan
@@ -1340,7 +1177,6 @@ class WebCrawler:
             except Exception as e:  # noqa: BLE001
                 logger.error(f"[phase-b] retire.js error: {e}")
 
-        # --- login portals discovered during the crawl ---
         if self.login_registry is not None and self.login_registry.count():
             for row in self.login_registry.rows():
                 shard_writer.writerow(row)
@@ -1348,28 +1184,20 @@ class WebCrawler:
             logger.info(f"[phase-b] login portals: {self.login_registry.count()} "
                         f"({self.login_registry.high_count()} high-confidence)")
 
-    # ---------- Finalize: merge shards + metadata, dedupe, sort ----------
-
     async def finalize_csv(self):
         try:
-            # Metadata + second-pass go into a dedicated finalize shard
             meta_path = self.output_dir / "report.metadata.csv"
             with open(meta_path, 'w', newline='', encoding='utf-8') as f:
                 w = csv.writer(f)
                 w.writerow(["Category", "Detail", "Source URL", "Local Path", "Notes"])
-                # 1) metadata for inline target-domain downloads
                 await self.scan_metadata(w, files=self.downloaded_files, category="Metadata")
-                # 2) metadata for inline known-CDN downloads
                 await self.scan_metadata(w, files=self.cdn_downloaded_files, category="Metadata")
-                # 3) second pass: off-domain/third-party docs -> logged as
-                #    External Documents (NOT downloaded, NOT header-probed)
                 try:
-                    await self.process_deferred_documents(w)   # FW-6: contained
+                    await self.process_deferred_documents(w)
                 except Exception as _e:
                     logger.error(f"[finalize] deferred-docs step failed: {_e}")
-                # 4) PHASE A: fetch all discovered JS, save to js/, write rows
                 if self.js_harvester is not None:
-                    try:   # FW-6: contain so a harvest error can't skip the merge
+                    try:
                         await self.js_harvester.fetch_all()
                         for row in self.js_harvester.report_rows():
                             w.writerow(row)
@@ -1378,10 +1206,8 @@ class WebCrawler:
                     except Exception as _e:
                         logger.error(f"[finalize] JS harvest step failed: {_e}")
 
-                # 4b) PHASE A: fetch discovered PHP + hunt source-disclosure
-                #     variants, save to php/ (+ confirmed source to php/source/)
                 if self.php_harvester is not None:
-                    try:   # FW-6: contain so a harvest error can't skip the merge
+                    try:
                         await self.php_harvester.fetch_all()
                         for row in self.php_harvester.report_rows():
                             w.writerow(row)
@@ -1392,11 +1218,8 @@ class WebCrawler:
                     except Exception as _e:
                         logger.error(f"[finalize] PHP harvest step failed: {_e}")
 
-                # 4c) PHASE A: find backend cloud-storage connections in the page
-                #     content + harvested JS, then probe target-linked buckets for
-                #     public access (so the client can be told to lock them down).
                 if self.cloud_harvester is not None:
-                    try:   # FW-6: contain so a harvest error can't skip the merge
+                    try:
                         if self.js_harvester is not None:
                             jdir = getattr(self.js_harvester, "js_dir", None)
                             for jp in (Path(jdir).rglob("*.js") if jdir else []):
@@ -1415,14 +1238,11 @@ class WebCrawler:
                     except Exception as _e:
                         logger.error(f"[finalize] cloud harvest step failed: {_e}")
 
-                # 5) PHASE B: analyze the harvested JS (secrets + jsluice).
-                #    Runs as a post-crawl pass over the saved js/ files.
                 if self.js_harvester is not None:
                     await self._run_phase_b(w)
             if meta_path not in self.shard_paths:
                 self.shard_paths.append(meta_path)
 
-            # Merge all shards
             header = ["Category", "Detail", "Source URL", "Local Path", "Notes"]
             seen = set()
             merged = []
@@ -1432,13 +1252,12 @@ class WebCrawler:
                 with open(shard, 'r', newline='', encoding='utf-8') as f:
                     reader = csv.reader(f)
                     try:
-                        next(reader)  # skip header
+                        next(reader)
                     except StopIteration:
                         continue
                     for row in reader:
                         if not row:
                             continue
-                        # Pad short rows defensively
                         while len(row) < 5:
                             row.append("")
                         t = tuple(row[:5])
@@ -1447,7 +1266,6 @@ class WebCrawler:
                         seen.add(t)
                         merged.append(row[:5])
 
-            # Sort order
             category_order = {
                 "Email": 0, "API Key": 1, "Secret": 2, "Cloud Storage": 2.5, "JS Endpoint": 3,
                 "JavaScript": 4, "Document": 5, "CDN Document": 6,
@@ -1456,13 +1274,11 @@ class WebCrawler:
             }
             merged.sort(key=lambda r: (category_order.get(r[0], 99), (r[1] or "").lower()))
 
-            # Write final CSV
             with open(self.csv_path, 'w', newline='', encoding='utf-8') as f:
                 writer = csv.writer(f)
                 writer.writerow(header)
                 writer.writerows(merged)
 
-            # Summary counts
             counts = {"Email": 0, "API Key": 0, "Secret": 0, "JS Endpoint": 0,
                       "JavaScript": 0, "Document": 0, "CDN Document": 0,
                       "Skipped Link": 0, "Metadata": 0,
@@ -1471,7 +1287,6 @@ class WebCrawler:
                 if r[0] in counts:
                     counts[r[0]] += 1
 
-            # Count failed-download rows (Document/CDN Document with empty Local Path)
             failed_downloads = sum(
                 1 for r in merged
                 if r[0] in ("Document", "CDN Document") and not r[3]
@@ -1497,8 +1312,6 @@ class WebCrawler:
             logger.info(f"Errors log: {self.errors_log_path}")
             logger.info(f"Shard files retained in {self.output_dir}/ for inspection")
 
-            # Build the workbook: At a Glance (primary) + Raw Data tabs.
-            # Solo runs get the same actionable summary Nigredo produces.
             try:
                 from at_a_glance import write_workbook
                 xlsx_path = self.output_dir / f"{self.base_domain}_report.xlsx"
@@ -1510,15 +1323,12 @@ class WebCrawler:
                     logger.info("Workbook skipped (install openpyxl for the "
                                 "At a Glance workbook: pip install openpyxl)")
             except ImportError:
-                logger.info("at_a_glance module not found — workbook skipped "
+                logger.info("at_a_glance module not found, workbook skipped "
                             "(raw.csv still written)")
             except Exception as e:  # noqa: BLE001
                 logger.error(f"Workbook build error: {e} (raw.csv still written)")
         except Exception as e:
             logger.error(f"Error finalizing CSV: {e}")
-
-
-# ---------------- CLI ----------------
 
 def validate_url(url: str) -> str:
     if not url.startswith(('http://', 'https://')):
@@ -1527,7 +1337,6 @@ def validate_url(url: str) -> str:
     if not all([parsed.scheme, parsed.netloc]):
         raise ValueError("Invalid URL")
     return url
-
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description="Web Crawler for Document Collection")
@@ -1552,7 +1361,7 @@ def parse_arguments():
                              "with one safe, unauthenticated list request per "
                              "target-linked bucket.")
     parser.add_argument("--stealth", action="store_true",
-                        help="MAX-STEALTH mode — the Patchright authors' recommended "
+                        help="MAX-STEALTH mode, the Patchright authors' recommended "
                              "'completely undetected' config: REAL Chrome "
                              "(channel=chrome) in a persistent context, HEADED, "
                              "no-viewport. Requires `patchright install chrome` AND a "
@@ -1565,7 +1374,6 @@ def parse_arguments():
                              "(Xvfb). Use it to watch the crawl or solve a challenge by "
                              "hand. Ignored without --stealth.")
     return parser.parse_args()
-
 
 if __name__ == "__main__":
     try:

@@ -1,4 +1,4 @@
-# Nigredo — Architecture and Internals
+# Nigredo, Architecture and Internals
 
 A living technical reference. The front half reads like a README for someone who
 has to work *inside* the code; the back half is a schematic of how the tool
@@ -6,11 +6,11 @@ actually works, stage by stage, wire by wire. We update, add to, and correct
 this as we review and fix the tool.
 
 Sister documents (do not duplicate them, link to them):
-- [`../../README.md`](../../README.md) — user-facing overview, install, quick start, full run order.
-- [`DATA_FLOW.md`](DATA_FLOW.md) — the two engines, the firewall, the state-passing artifacts.
-- [`COMMANDS_REFERENCE.md`](COMMANDS_REFERENCE.md) — every external command line the tool runs.
-- [`MANIFEST.md`](MANIFEST.md) — one-line-per-module manifest.
-- [`SETUP.md`](SETUP.md) — venv, sudo, PATH, the tools you supply yourself.
+- [`../../README.md`](../../README.md), user-facing overview, install, quick start, full run order.
+- [`DATA_FLOW.md`](DATA_FLOW.md), the two engines, the firewall, the state-passing artifacts.
+- [`COMMANDS_REFERENCE.md`](COMMANDS_REFERENCE.md), every external command line the tool runs.
+- [`MANIFEST.md`](MANIFEST.md), one-line-per-module manifest.
+- [`SETUP.md`](SETUP.md), venv, sudo, PATH, the tools you supply yourself.
 
 > Status note: this doc was started during the Ponytail review. Sections marked
 > **[verified]** were read firsthand from the code this review. Sections marked
@@ -19,7 +19,7 @@ Sister documents (do not duplicate them, link to them):
 
 ---
 
-## Part 1 — Orientation (the readme half)
+## Part 1, Orientation (the readme half)
 
 ### What it is
 
@@ -31,7 +31,7 @@ dnstwist, dnsrecon, cvemap, and paid APIs) behind one Python package,
 
 Target platform is Kali/Debian Linux. It runs as the **normal user** (no sudo):
 nmap is granted the `cap_net_raw` capability at setup, so raw/SYN scans work
-without a root process — nothing can be escalated to root. Runs optionally
+without a root process, nothing can be escalated to root. Runs optionally
 inside a `uv` venv (`nigredo-venv`). Sudo stays available as an opt-in fallback.
 See [`SETUP.md`](SETUP.md) for the privilege model.
 
@@ -54,7 +54,7 @@ See [`SETUP.md`](SETUP.md) for the privilege model.
                                  ▲                       ▼
                                  │                 final_report.xlsx
                           ┌──────────────┐
-                          │ SCOPE FIREWALL│  scope.py — ScopeGuard
+                          │ SCOPE FIREWALL│  scope.py, ScopeGuard
                           │  scope.txt    │  check() raises ScopeViolation
                           └──────────────┘  on anything not authorized
 ```
@@ -83,19 +83,19 @@ The authoritative end-to-end run order lives in README → "Full run order" and 
 
 ### Repository shape
 
-- `prima_materia/` — the package (~60 modules). Orchestrators, per-tool wrappers,
+- `prima_materia/`, the package (~60 modules). Orchestrators, per-tool wrappers,
   report builder, scope/credit/campaign machinery.
-- top-level `*.py` (FunnelWeb.py, js_harvest.py, secret_scan.py, …) — standalone
+- top-level `*.py` (FunnelWeb.py, js_harvest.py, secret_scan.py, …), standalone
   helper scanners the package shells out to or imports.
-- `tests/` — plain-assert regression tests, no pytest; `tests/run_all.py` is the
+- `tests/`, plain-assert regression tests, no pytest; `tests/run_all.py` is the
   runner (imports each `tests.test_*` module and calls its `test_*` functions).
-- `docs/dev/` — these documents.
+- `docs/dev/`, these documents.
 
 ---
 
-## Part 2 — Technical schematic (the internals half)
+## Part 2, Technical schematic (the internals half)
 
-### 2.1 Module map by responsibility **[verified — module names]**
+### 2.1 Module map by responsibility **[verified, module names]**
 
 ```
 ORCHESTRATION
@@ -105,10 +105,10 @@ ORCHESTRATION
   runmode.py interview.py run_menu.py runner.py standalone.py   modes & menus
 
 SAFETY / BUDGET
-  scope.py                ScopeGuard, ScopeViolation — the firewall
-  api_budget.py           CreditLedger, BudgetExceeded — per-tool API caps
+  scope.py                ScopeGuard, ScopeViolation, the firewall
+  api_budget.py           CreditLedger, BudgetExceeded, per-tool API caps
   host_validation.py      the in-scope gate for discovered URLs
-  resources.py            popen_kwargs(), kill_tree() — child-process hygiene
+  resources.py            popen_kwargs(), kill_tree(), child-process hygiene
   interrupt.py            Ctrl+C handling
 
 WEB DISCOVERY / CONTENT
@@ -170,8 +170,8 @@ report.py globs feroxbuster_*.json / ffuf_*.json -> findings sheets
 ```
 
 Division of labor (a core design decision, do not "simplify" it away):
-**ffuf is the brains** — one calibrated directories pass that maps which doors
-exist and keeps 403s as leads; **feroxbuster is the workhorse** — it recurses
+**ffuf is the brains**: one calibrated directories pass that maps which doors
+exist and keeps 403s as leads; **feroxbuster is the workhorse**: it recurses
 down only the 1-dir-deep seeds ffuf confirmed, so it never re-walks the whole
 site. Both run **per host** (not one batch) so one bad target cannot sink the run
 and each writes its own JSON. **[verified]**
@@ -186,20 +186,20 @@ See [`DATA_FLOW.md`](DATA_FLOW.md) §4 for the full artifact list. **[from READM
 This is the subsystem most able to over-query a client, so it has the most
 guards. Five levers keep request volume down and on-target:
 
-1. **Wordlist SIZE** — `wordlist_select.py`. Chooses the SecLists `raft`
+1. **Wordlist SIZE**: `wordlist_select.py`. Chooses the SecLists `raft`
    small/medium/large list for the requested type (directories/words/files).
    Default medium; large is flagged inline as EXTREME. Size is chosen once at the
    preflight interview and stashed so unattended runs honor it. Resolves the real
    SecLists base dynamically rather than assuming `/usr/share/seclists`.
 
-2. **Extensions (per target)** — `ext_select.py` *(NEW this review)*. Reads each
+2. **Extensions (per target)**: `ext_select.py` *(NEW this review)*. Reads each
    host's `webserver`+`tech` from `httpx_output.jsonl` and hands that host only
    its stack's extensions, instead of one global `php,html,txt,asp,aspx,jsp,json`
    list fired at everyone. Each extension is a full extra sweep of the wordlist,
    so trimming to the real stack is the single biggest reduction in wasted
    requests.
 
-   Safety rule — **never under-cover**: it trims *only* when it positively
+   Safety rule, **never under-cover**: it trims *only* when it positively
    recognizes a platform/language for that exact host. An unfingerprinted host, or
    one with ambiguous signals (two stacks at once), falls back to the configured
    list, i.e. exactly the old behavior. The fingerprint always exists by the time
@@ -219,12 +219,12 @@ guards. Five levers keep request volume down and on-target:
    NOT trimmed, because the webserver alone does not reveal the backend. A more
    aggressive mode can be layered on later.
 
-3. **Rate / health** — feroxbuster uses `--rate-limit` with an adaptive mode
+3. **Rate / health**: feroxbuster uses `--rate-limit` with an adaptive mode
    (`feroxbuster_rate_mode`, default `auto_tune_capped`); ffuf runs a live meter
    that watches error ratio and req/sec and skips a target for manual re-test when
    it is rate-limited or stalled, rather than grinding or bailing the whole scan.
 
-4. **Wordlist (per target)** — `ext_select.py` *(NEW this review)*. The other
+4. **Wordlist (per target)**: `ext_select.py` *(NEW this review)*. The other
    half of trimming. On a POSITIVELY identified product, the generic raft list is
    replaced by the SecLists list made for that stack ("targeted replaces
    generic"); unknown/ambiguous hosts keep raft-medium, so nothing is
@@ -233,7 +233,7 @@ guards. Five levers keep request volume down and on-target:
    are the CURRENT SecLists paths (SecLists 2025.1 moved them into subfolders),
    resolved against the actual install with the old flat name and `joomla*`/
    `moodle*` globs as fallbacks, and raft as the final fallback when a list is not
-   on disk — exactly the operator's page's advice to "confirm paths against the
+   on disk, exactly the operator's page's advice to "confirm paths against the
    installed tree." Verified mapping (relative to `Discovery/Web-Content/`):
 
    | Product | List (current path) | Falls back to |
@@ -254,9 +254,9 @@ guards. Five levers keep request volume down and on-target:
    they are multi-MB (`httparchive_directories_1m` is ~20 MB), the opposite of
    the lean, anti-flood goal. Use them via the tools' "custom wordlist" path.
 
-5. **High-value path bundle (per target)** — `ext_select.py` *(NEW this review)*.
+5. **High-value path bundle (per target)**: `ext_select.py` *(NEW this review)*.
    On a detected stack, a tiny inline list of that stack's crown-jewel paths (from
-   the operator's Part-13 fingerprint table — e.g. IIS → `web.config.bak`,
+   the operator's Part-13 fingerprint table, e.g. IIS → `web.config.bak`,
    `trace.axd`, `elmah.axd`; Spring → `actuator/env`, `actuator/heapdump`;
    WordPress → `wp-config.php.bak`, `wp-json/wp/v2/users`) is written to
    `highvalue_<stack>.txt` and run as a first, ~5-10-request pass. Near-guaranteed
@@ -281,7 +281,7 @@ full plan) without the DONE outcomes.
 
 `scope.py` → `ScopeGuard`:
 - `from_file(scope.txt)` loads rules; an empty/comment-only file **raises** (fails
-  closed — never "allow everything").
+  closed, never "allow everything").
 - `check(target)` raises `ScopeViolation` unless the target matches a rule.
   Hostnames are exact + case-insensitive; `*.client.com` matches children but NOT
   the apex and NOT siblings (`evilclient.com`); IPs are tested for CIDR membership.
@@ -300,7 +300,7 @@ DeHashed, GrayHatWarfare, Shodan, cvemap/PDCP) with per-tool caps; over-cap rais
 `BudgetExceeded`. In campaign mode the ledger is shared across all client
 subprocesses through a lock-guarded file named by `NIGREDO_SHARED_LEDGER`, so N
 parallel clients honor ONE global cap instead of N separate ones.
-Tools that call a paid API record their spend through the ledger — e.g.
+Tools that call a paid API record their spend through the ledger, e.g.
 `emailenum.py` records SerpAPI searches.
 
 ### 2.6 CVE/PoC enrichment and rate-limit politeness **[verified]**
@@ -325,7 +325,7 @@ the review added/confirmed:
 - per-client config dumps are written with secrets redacted when the matching env
   var is set.
 
-### 2.8 Report assembly **[verified — module]**
+### 2.8 Report assembly **[verified, module]**
 
 `report.py` builds `final_report.xlsx` with openpyxl, one sheet per finding class,
 globbing the per-tool JSON/CSV artifacts out of `outdir`. Cell values are scrubbed
@@ -365,18 +365,18 @@ imports resolve), and `FunnelWeb.py` imports these to analyze what it crawled.
   harvest can't exceed the OS command-line length limit and lose every result.
 - `login_detect` docstring corrected to match the intentional strict gate
   (password AND username required; SSO-only and password-only pages are
-  deliberately not flagged — an operator anti-false-positive policy).
+  deliberately not flagged, an operator anti-false-positive policy).
 
 **Left as-is (noted, not changed):** `js_harvest.fetch_all` fetches JS
-sequentially despite being async — kept deliberately polite (parallelizing would
+sequentially despite being async, kept deliberately polite (parallelizing would
 raise request rate against the target, against the tool's anti-flood ethos);
 `semgrep_scan` runs with `--timeout 0` (no per-rule limit), bounded only by the
-outer 900 s — acceptable because only the small confirmed-leaked-source set is
+outer 900 s, acceptable because only the small confirmed-leaked-source set is
 scanned.
 
 ---
 
-## Part 3 — Review status tracker
+## Part 3, Review status tracker
 
 One row per subsystem, updated as we touch it.
 
@@ -387,9 +387,9 @@ One row per subsystem, updated as we touch it.
 | Credit ledger | hardened | shared cross-process cap; SerpAPI spend recorded |
 | Campaign | hardened | PID lock, kill_tree/fd/redaction fixes |
 | CVE/PoC cache | hardened | adaptive rate-limit backoff; 429 no longer read as "no PoCs" |
-| Content discovery — extensions | **new** | per-target `ext_select.py`; conservative, never under-covers |
-| Content discovery — wordlists | **new** | per-target stack list replaces raft; verified SecLists names; raft fallback |
-| Content discovery — high-value bundle | **new** | inline Part-13 crown-jewel paths per stack; first cheap pass |
+| Content discovery, extensions | **new** | per-target `ext_select.py`; conservative, never under-covers |
+| Content discovery, wordlists | **new** | per-target stack list replaces raft; verified SecLists names; raft fallback |
+| Content discovery, high-value bundle | **new** | inline Part-13 crown-jewel paths per stack; first cheap pass |
 | Assetnote lists | **new** | installed by `setup.sh` (manifest-driven); opt-in heavy second pass |
 | Privilege model (PATH/sudo/setcap) | **done** | RESOLVED (Option A): run as user, nmap gets cap_net_raw, no auto-sudo, capability preflight |
 | Report restyle performance | **done** | large sheets use CF zebra + column font instead of per-cell loop |

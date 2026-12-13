@@ -46,7 +46,6 @@ import time
 from collections import defaultdict, namedtuple
 from concurrent.futures import ThreadPoolExecutor
 __version__ = "0.2.0"
-# ===== from dns.py =====
 """DNS layer: reverse lookups, forward A-record resolution, CNAME chasing.
 Every shell-out is retried and every failure is distinguishable from a genuine
 'no record' answer, so a timeout is never silently reclassified as absence.
@@ -64,11 +63,6 @@ import threading
 DIG_TIMEOUT = 5
 MAX_CNAME_DEPTH = 10
 BRACKET = re.compile(r"\[([^\]]+)\]")
-# Global DNS pacing. DNS_MIN_INTERVAL is the minimum wall-clock gap between the
-# START of consecutive dig invocations, enforced across all threads. 0.15s => a
-# ceiling of ~6-7 dig calls/sec total regardless of --jobs, comfortably under
-# public-resolver limits while staying fast enough for typical recon run sizes.
-# Raise it (e.g. 0.25) if you still see drops; lower it on a private resolver.
 DNS_MIN_INTERVAL = 0.15
 _dns_gate_lock = threading.Lock()
 _dns_last_call = [0.0]
@@ -124,8 +118,8 @@ def has_no_ptr(ip):
         m = re.search(r"ANSWER:\s*(\d+)", out)
         if m and int(m.group(1)) == 0:
             return True
-        return None                   # NOERROR with answers = record exists
-    return None                       # SERVFAIL / REFUSED / unknown
+        return None
+    return None
 def ptr_lookup(ip):
     """-> (ip, names, confident). confident=False means the lookup was unreliable."""
     names, seen = [], set()
@@ -175,7 +169,6 @@ def name_resolves(name, do_dig):
     """True if a bare forward lookup of this FQDN returns at least one A record.
     Used to gate urls.txt: resolution is the only requirement to be listed."""
     return bool(a_lookup(name)) if do_dig else True
-# ===== from correlate.py =====
 """Correlation: parse inputs, join subfinder names to the in-scope IP list.
 The IP list is the spine. A subfinder name contributes only when its resolved
 IP is in that list; anything else is recorded as out-of-scope or unresolved,
@@ -218,7 +211,7 @@ def parse_subs(path):
             if name:
                 records.append((name, [t for t in targets if t]))
     return records
-MAX_CIDR_HOSTS = 65536   # per-block expansion cap (/16 for IPv4); refuse bigger
+MAX_CIDR_HOSTS = 65536
 
 def read_ips(path):
     """Read targets.txt into a flat list of individual IP strings.
@@ -237,7 +230,6 @@ def read_ips(path):
             if not entry or entry.startswith("#"):
                 continue
             if "/" in entry:
-                # CIDR block -> expand to host addresses.
                 try:
                     net = ipaddress.ip_network(entry, strict=False)
                 except ValueError:
@@ -249,8 +241,6 @@ def read_ips(path):
                              f"addresses, over the {MAX_CIDR_HOSTS} cap. Narrow the "
                              f"block (or raise MAX_CIDR_HOSTS if you truly mean it).")
                 expanded_from_cidr = True
-                # .hosts() drops network/broadcast for real subnets; for /31 and
-                # /32 it yields the usable address(es) as-is.
                 members = list(net.hosts()) or [net.network_address]
                 for addr in members:
                     s = str(addr)
@@ -260,7 +250,6 @@ def read_ips(path):
                 if entry not in seen:
                     seen.add(entry); ips.append(entry)
     return ips, expanded_from_cidr
-
 
 def _canon_ip(s: str) -> str:
     """Canonical IP string for scope comparison; original string if unparseable.
@@ -272,7 +261,6 @@ def _canon_ip(s: str) -> str:
     except ValueError:
         return str(s).strip()
 
-
 def correlate(ips, subs_path, do_dig, jobs):
     """-> (ptrs, ip_to_subs, unmatched, shaky).
     ptrs         : ip -> [ptr names]
@@ -280,7 +268,7 @@ def correlate(ips, subs_path, do_dig, jobs):
     unmatched    : [(kind, name, [resolved ips])]  kind in {out-of-scope, unresolved}
     shaky        : [ip]  PTR lookup was unreliable (not a confirmed absence)
     """
-    ipset = {_canon_ip(i): i for i in ips}   # canonical form -> original target string
+    ipset = {_canon_ip(i): i for i in ips}
     ip_to_subs = defaultdict(list)
     unmatched = []
     if subs_path:
@@ -291,8 +279,6 @@ def correlate(ips, subs_path, do_dig, jobs):
         cache = {}
         for name in dict.fromkeys(n for n, _ in records):
             hits = resolve_chain(name, idx, do_dig, cache)
-            # compare on canonical IP form (format-insensitive), not raw strings,
-            # so a non-canonical in-scope target (esp. IPv6) is not wrongly dropped.
             matched = [ipset[_canon_ip(h)] for h in hits if _canon_ip(h) in ipset]
             for ip in matched:
                 ip_to_subs[ip].append(name)
@@ -308,7 +294,6 @@ def all_fqdns(ips, ptrs, ip_to_subs):
     """Deduped set of every in-scope FQDN found, from PTRs and matched subs."""
     return sorted({n for ip in ips for n in ptrs.get(ip, [])} |
                   {n for subs in ip_to_subs.values() for n in subs})
-# ===== from probe.py =====
 """URL probing. Primary path: ProjectDiscovery httpx (Go). Fallback: raw sockets.
 
 urls.txt is authored by httpx - every line is a URL that actually answered:
@@ -325,20 +310,12 @@ urls.txt is authored by httpx - every line is a URL that actually answered:
 Every probe result is a Result(host, url, code, note).
 """
 Result = namedtuple("Result", "host url code note")
-# Standard web ports only. reconx's job is base URLs (https://host, http://host);
-# non-standard ports (8080/8443/etc.) are the rare case and were cluttering
-# urls.txt with :port copies of every host, so we don't probe them by default.
-# Pass --ports to widen if a specific engagement needs nonstandard ports.
 DEFAULT_PORTS = "80,443,8080,8443,8000,8008,8888,3000,5000,7001,9000,9090,81,4443,9443"
-# fallback socket prober: (port, scheme), TLS-capable first so https wins.
-# Standard ports only, matching DEFAULT_PORTS - the fallback should produce the
-# same bare base URLs httpx does, never :port-suffixed ones.
 _FALLBACK_PORTS = [
     (443, "https"),
     (80, "http"),
 ]
 SOCKET_TIMEOUT = 6
-# ---------- shared scope helpers ----------
 def canon_host(host):
     """www.domain.com and domain.com are the same host. api. and office. are not."""
     h = (host or "").lower().strip().rstrip(".")
@@ -384,8 +361,6 @@ def build_baseline_urls(fqdns, run_gate, jobs, ipset=None):
         recs = set(recs_list)
         if not recs:
             return name, "unresolved", set()
-        # canonical-form membership (format-insensitive) so an in-scope target
-        # written non-canonically (esp. IPv6) is not wrongly classified off-scope.
         if {_canon_ip(r) for r in recs} & ipset:
             return name, "in_scope", recs
         return name, "out_of_scope", recs
@@ -403,7 +378,6 @@ def build_baseline_urls(fqdns, run_gate, jobs, ipset=None):
             else:
                 unresolved.append(name)
     else:
-        # No re-resolution: trust correlation, treat every FQDN as in-scope.
         in_scope = list(fqdns)
     return in_scope, out_of_scope, unresolved, lookup_failed
 def resolve_httpx_bin(explicit=None):
@@ -426,7 +400,6 @@ def resolve_httpx_bin(explicit=None):
     if shutil.which("httpx-toolkit") and _is_projectdiscovery_httpx("httpx-toolkit"):
         return "httpx-toolkit"
     return None
-# ---------- primary path: httpx ----------
 def _httpx_cmd(binary, list_path, ports, threads, timeout, retries, rate):
     cmd = [binary, "-l", list_path, "-json", "-silent", "-nc",
            "-sc", "-location", "-title", "-fr",
@@ -511,12 +484,6 @@ def parse_httpx_json(path):
             if r:
                 out.append(r)
     return out
-# ---------- fallback path: raw sockets ----------
-#
-# A completed TCP connect is NOT proof of a web service: firewalls, load
-# balancers and IPS devices routinely accept connections on ports nothing
-# serves (SYN-proxying). So we connect AND require a valid HTTP response line
-# before calling a port open.
 def _tcp_connect(host, port, timeout):
     try:
         return socket.create_connection((host, port), timeout=timeout)
@@ -596,7 +563,6 @@ def probe_with_sockets(hosts, jobs):
         for group in pool.map(lambda h: _probe_socket_all(h, _FALLBACK_PORTS), hosts):
             results.extend(group)
     return results
-# ===== from output.py =====
 """All file writing lives here, so the set of outputs is easy to see and change."""
 def write_results_tsv(path, ips, ptrs, ip_to_subs, tag, marker, keep_empty):
     """IP-keyed table. Returns (dead_ips, matched_row_count)."""
@@ -637,8 +603,7 @@ def split_enrichment(results):
     extra, forbidden, redirects = [], [], []
     for r in results:
         if r.url is None:
-            continue                       # no served endpoint; baseline still has the name
-        # The origin answered something, so its URL is a real live endpoint.
+            continue
         extra.append(r.url)
         if r.note.startswith("redirects to "):
             redirects.append((r.url, r.note))
@@ -649,7 +614,6 @@ def split_enrichment(results):
         "forbidden_urls": sorted(set(forbidden)),
         "redirects": sorted(set(redirects)),
     }
-# ===== from cli.py =====
 """reconx CLI: correlate an IP list with subfinder output, then probe FQDNs to URLs."""
 OUTPUT_NAMES = {
     "results": "results.tsv",
@@ -751,7 +715,6 @@ def build_parser():
                    help="skip the write-time in-scope re-resolution gate (default: "
                         "gate ON - a name is written only if it re-resolves to a "
                         "target IP)")
-    # probing
     p.add_argument("--httpx-bin", dest="httpx_bin",
                    help="path/name of the ProjectDiscovery httpx binary "
                         "(default: auto-detect ~/go/bin/httpx, then PATH httpx)")
@@ -786,24 +749,14 @@ def run_pipeline(ns):
     print(f"correlation: {len(ips)} IPs, {matched} enriched, {len(dead_ips)} rejected, "
           f"{len(unmatched)} subfinder entries out-of-scope/unresolved, "
           f"{len(fqdns)} FQDNs to probe", file=sys.stderr)
-    # ---- in-scope gate: decide who is eligible for urls.txt ----
-    # urls.txt is authored by httpx: a name gets a line only for the scheme(s)
-    # httpx confirmed answered. No speculative http+https pair. Gate ON by
-    # default; --no-scope-check turns it off.
     run_gate = not getattr(ns, "no_scope_check", False)
     in_scope_fqdns, out_of_scope, unresolved_fqdns, lookup_failed = build_baseline_urls(
         fqdns, run_gate, ns.jobs, ipset=set(ips))
-    # Held-back names, deduped, in one place (unresolved.txt): names whose lookup
-    # SUCCEEDED but returned no A record, plus names that resolved only outside
-    # scope. out-of-scope names additionally get their IPs in out-of-scope.txt.
     held_back = sorted(set(unresolved_fqdns) | {n for n, _ in out_of_scope})
     write_lines(out("unresolved"), held_back)
     with open(out("out_of_scope"), "w") as fh:
         for name, recs in out_of_scope:
             fh.write(f"{name}\t{','.join(recs)}\n")
-    # Names whose lookup FAILED (timeout/error) - unknown, not absent. Recorded
-    # separately so a transient resolver hiccup is visible and retryable, never
-    # silently asserted as out-of-scope/unresolved.
     write_lines(out("lookup_failed"), sorted(lookup_failed))
     if run_gate:
         print(f"scope gate: {len(in_scope_fqdns)} FQDNs in scope "
@@ -816,9 +769,6 @@ def run_pipeline(ns):
         print(f"scope gate DISABLED (--no-scope-check): trusting correlation, "
               f"{len(in_scope_fqdns)} in-scope FQDNs.", file=sys.stderr)
     if ns.no_probe:
-        # urls.txt is httpx-authored; with probing skipped there are no confirmed
-        # schemes, so urls.txt cannot be produced. Emit the in-scope FQDN list so
-        # the operator can probe later, and say so plainly.
         write_lines(out("urls"), [])
         write_lines(out("forbidden"), [])
         write_lines(out("redirects"), [])
@@ -827,18 +777,12 @@ def run_pipeline(ns):
               f"{len(in_scope_fqdns)} in-scope FQDNs -> {out('no_http_response')}; "
               f"run without --no-probe to author urls.txt.", file=sys.stderr)
         return
-    # ---- httpx probing (sole author of urls.txt) ----
     explicit = getattr(ns, "httpx_bin", None)
     if ns.json_in:
         results = parse_httpx_json(ns.json_in)
         source = f"captured json ({ns.json_in})"
     else:
         binary = resolve_httpx_bin(explicit)
-        # Probe ONLY the in-scope names, never the full fqdns.txt. The scope gate
-        # already rejected the rest; probing the whole file sent live HTTP to names
-        # the gate dropped — including a name that drifted onto an off-scope IP
-        # since correlation. Results were filtered afterward, but the packets had
-        # already gone out. Empty in-scope set => probe nothing (fail closed).
         _in_scope_file = os.path.join(ns.outdir, "fqdns_in_scope.txt")
         write_lines(_in_scope_file, sorted(in_scope_fqdns))
         if binary:
@@ -858,32 +802,17 @@ def run_pipeline(ns):
             results = probe_with_sockets(in_scope_fqdns, ns.threads)
             source = "socket-fallback"
     enrich = split_enrichment(results)
-    # httpx ran against the full fqdns.txt, which still contains names the scope
-    # gate rejected. Keep only findings whose host is in the in-scope set. Match
-    # on canonical host (www-insensitive), the same key the gate uses.
-    # Keep ONLY findings whose host POSITIVELY re-resolved onto a target IP at gate
-    # time (the gate's in_scope set). Match on canonical host (www-insensitive),
-    # the same key the gate uses.
     in_scope_hosts = {canon_host(n) for n in in_scope_fqdns}
 
     def host_in_scope(u):
-        # A host whose gate lookup merely TIMED OUT (lookup_failed) is NOT kept
-        # here — it stays in lookup_failed.txt for retry — because a timeout can
-        # hide a name that now points at an off-scope IP, which httpx would still
-        # have answered. Applies to live URLs, 403 responders and redirects alike,
-        # so a transient DNS failure can never leak an off-scope host to the fuzzers.
         return canon_host(url_parts(u)[1]) in in_scope_hosts
 
     extra_in_scope = [u for u in enrich["extra_urls"] if host_in_scope(u)]
     forbidden_in_scope = [u for u in enrich["forbidden_urls"] if host_in_scope(u)]
     redirects_in_scope = [(u, note) for (u, note) in enrich["redirects"] if host_in_scope(u)]
-    # urls.txt = the schemes httpx actually confirmed (live findings + 403 origins).
-    # No speculative URLs. Every line is a URL that answered.
     final_urls = sorted(set(extra_in_scope) | set(forbidden_in_scope))
     write_lines(out("urls"), final_urls)
     write_lines(out("forbidden"), sorted(set(forbidden_in_scope)))
-    # In-scope names that httpx could NOT confirm on any probed scheme: not
-    # dropped, recorded here so the coverage gap is visible.
     confirmed_hosts = {canon_host(url_parts(u)[1]) for u in final_urls}
     no_response = sorted(n for n in in_scope_fqdns
                          if canon_host(n) not in confirmed_hosts)
@@ -910,13 +839,6 @@ def main():
 if __name__ == "__main__":
     main()
 
-
-# ===== Nigredo pipeline entry point =====
-# Thin wrapper so the Nigredo pipeline can call this tool in-process, the same
-# way it calls run_nomore403() etc., without going through the CLI. Standalone
-# CLI use (main() above) is unchanged. Returns the paths of the two files the
-# downstream scanners consume (urls.txt, 403.txt) plus the output dir, so the
-# caller can wire them in and degrade gracefully if they're empty/missing.
 def run_host_validation(ips_file, subs_file, outdir, *, resolve=True,
                         no_probe=False, no_scope_check=False, httpx_bin=None,
                         json_in=None, jobs=5, ports=None, threads=50,
@@ -936,8 +858,6 @@ def run_host_validation(ips_file, subs_file, outdir, *, resolve=True,
     and skips the web-fuzz phase (there is no fallback).
     """
     import os as _os
-    # Build a namespace from the real CLI defaults so we never drift from them,
-    # then override with the caller's values.
     ns = build_parser().parse_args([])
     ns.ips = str(ips_file)
     ns.subs = str(subs_file) if subs_file else None
@@ -960,11 +880,6 @@ def run_host_validation(ips_file, subs_file, outdir, *, resolve=True,
     urls_path = _os.path.join(ns.outdir, OUTPUT_NAMES["urls"])
     forbidden_path = _os.path.join(ns.outdir, OUTPUT_NAMES["forbidden"])
 
-    # Precondition: an IP spine is required. Missing/empty/invalid targets.txt
-    # must NOT crash the whole Nigredo run. read_ips() and run_pipeline() call
-    # sys.exit() on bad input (correct for standalone CLI use); in-process we
-    # catch that SystemExit and return ok=False so the pipeline records "no web
-    # pool" and skips the web-fuzz phase instead of dying.
     _fail = {"outdir": ns.outdir, "urls": urls_path,
              "forbidden": forbidden_path, "ok": False}
     try:

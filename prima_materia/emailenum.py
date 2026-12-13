@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 2 — Email enumeration (LinkedIn via SerpAPI).
+"""Phase 2, Email enumeration (LinkedIn via SerpAPI).
 
 Enumerates employee names from LinkedIn and turns them into candidate emails:
 
@@ -36,8 +36,6 @@ try:
 except Exception:
     serp_search = None
 
-
-# ---- name-token vocabulary ----
 HONORIFICS = {"mr", "mrs", "ms", "miss", "mx", "dr", "prof", "sir", "madam", "dame"}
 CREDENTIALS = {
     "jr", "sr", "ii", "iii", "iv", "v", "md", "phd", "dds", "dvm", "esq", "mba",
@@ -46,18 +44,15 @@ CREDENTIALS = {
 PARTICLES = {"da", "de", "del", "della", "der", "di", "du", "la", "le", "los",
              "las", "van", "von", "st", "san", "santa"}
 
-
 def strip_accents(s: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", s)
                    if not unicodedata.combining(c))
-
 
 def normalize_for_email(s: str) -> str:
     s = strip_accents(s).lower()
     for ch in (" ", "'", "-", "."):
         s = s.replace(ch, "")
     return re.sub(r"[^a-z0-9]", "", s)
-
 
 def render_email(fmt: str, first: str, last: str, email_domain: str) -> str:
     f, l = normalize_for_email(first), normalize_for_email(last)
@@ -69,26 +64,22 @@ def render_email(fmt: str, first: str, last: str, email_domain: str) -> str:
         out += "@" + email_domain.strip()
     return out
 
-
 @dataclass
 class EmailRow:
-    category: str          # clean | initial_trunc | credential | rejected
+    category: str
     linkedin_url: str
     parsed_first: str = ""
     parsed_last: str = ""
     attempted_email: str = ""
     reason: str = ""
 
-
 def slug_from_url(url: str) -> str:
     """Extract the <slug> from linkedin.com/in/<slug>."""
     m = re.search(r"linkedin\.com/in/([^/?#]+)", url, re.IGNORECASE)
     return m.group(1) if m else ""
 
-
 def _has_digit(tok: str) -> bool:
     return any(c.isdigit() for c in tok)
-
 
 def classify_slug(slug: str) -> tuple[str, str, str, str]:
     """Classify a LinkedIn slug and extract (category, first, last, reason).
@@ -110,24 +101,15 @@ def classify_slug(slug: str) -> tuple[str, str, str, str]:
     if not tokens:
         return ("rejected", "", "", "no tokens")
 
-    # LinkedIn appends a disambiguation serial to many slugs, e.g.
-    # 'john-smith-4a2b9c' or 'john-smith-1a2'. Strip a TRAILING token that is a
-    # serial (contains a digit and isn't a plain name) before the digit check,
-    # so these parse cleanly instead of being rejected wholesale. Only the LAST
-    # token is treated this way — a digit in a middle token still rejects.
     if len(tokens) > 2 and _has_digit(tokens[-1]):
-        # trailing token looks like a serial (has a digit) -> drop it
         tokens = tokens[:-1]
 
-    # Any digit remaining in the (now serial-stripped) name tokens => reject.
     if any(_has_digit(t) for t in tokens):
         return ("rejected", "", "", "slug contains digit(s) / serial")
 
-    # drop leading honorific
     if tokens and tokens[0] in HONORIFICS:
         tokens = tokens[1:]
 
-    # detect & strip a trailing credential token
     credential = ""
     if tokens and tokens[-1] in CREDENTIALS:
         credential = tokens[-1]
@@ -138,12 +120,9 @@ def classify_slug(slug: str) -> tuple[str, str, str, str]:
                 "insufficient name tokens after cleanup")
 
     first = tokens[0]
-    # attach particles to the last name (e.g. van-der-berg)
     last_tokens = tokens[1:]
-    # if leading particles chain before the final token, fold them in
     last = " ".join(last_tokens)
 
-    # single-letter last name => initial-truncated form
     is_initial = (len(last_tokens) == 1 and len(last_tokens[0]) == 1)
 
     if credential:
@@ -152,14 +131,13 @@ def classify_slug(slug: str) -> tuple[str, str, str, str]:
         return ("initial_trunc", first, last, "single-letter last name")
     return ("clean", first, last, "")
 
-
 def discover_company_url(domain: str, api_key: str, business: str = "",
                          sleep_s: float = 2.0, assume_yes: bool = False,
                          ledger=None) -> str:
     """Auto-discover the LinkedIn COMPANY page URL when it wasn't provided.
 
     Queries SerpAPI with the DOMAIN (the strong disambiguator) + linkedin.com,
-    then filters the results for the linkedin.com/company/<slug> pattern —
+    then filters the results for the linkedin.com/company/<slug> pattern , 
     skipping /in/ employee profiles, /jobs/ posts, and aggregators. Rebuilds the
     canonical https://www.linkedin.com/company/<slug>/ and asks the operator to
     CONFIRM before returning it (guards against enumerating the wrong org, which
@@ -192,7 +170,7 @@ def discover_company_url(domain: str, api_key: str, business: str = "",
         m = re.search(r"linkedin\.com/company/([^/?#]+)", link, re.I)
         if m:
             slug = m.group(1).strip("/")
-            break  # first company-pattern hit wins
+            break
     if not slug:
         print(f"[LinkThief] no linkedin.com/company/<slug> found for {domain}")
         return ""
@@ -202,9 +180,7 @@ def discover_company_url(domain: str, api_key: str, business: str = "",
         try:
             from .runmode import is_unattended
             if is_unattended():
-                # headless run: don't hang on input(). Auto-SKIP the discovered
-                # URL (safer than auto-accepting the wrong org into enumeration).
-                print("[LinkThief] unattended run — discovered company URL "
+                print("[LinkThief] unattended run, discovered company URL "
                       "skipped (no operator to confirm).")
                 return ""
         except Exception:  # noqa: BLE001
@@ -217,7 +193,6 @@ def discover_company_url(domain: str, api_key: str, business: str = "",
             print("[LinkThief] discovered company URL declined.")
             return ""
     return canonical
-
 
 def linkedin_search(business: str, api_key: str, max_results: int,
                     sleep_s: float, ledger=None) -> list[str]:
@@ -242,7 +217,6 @@ def linkedin_search(business: str, api_key: str, max_results: int,
         for attempt in range(max_retries + 1):
             try:
                 res = serp_search(params)
-                # SerpAPI returns an 'error' field on throttle/quota problems
                 err = (res.get("error") or "") if isinstance(res, dict) else ""
                 if err and ("503" in err or "rate" in err.lower()
                             or "too many" in err.lower() or "temporarily" in err.lower()):
@@ -263,17 +237,15 @@ def linkedin_search(business: str, api_key: str, max_results: int,
     _capped = ledger is not None and ledger.caps.get("serpapi") is not None
     searches = 0
     for start in range(0, max_results, 10):
-        # honor an optional serpapi cap BEFORE spending, so it stops pagination
-        # mid-pass instead of the lump record raising after every page is spent.
         if _capped and ledger.would_exceed("serpapi", 1):
-            print("[LinkThief] serpapi credit cap reached — stopping pagination")
+            print("[LinkThief] serpapi credit cap reached, stopping pagination")
             break
         print(f"[+] (linkedin) offset {start}")
         params = {"engine": "google", "q": query, "api_key": api_key,
                   "start": start, "num": 10}
         results = _search_with_backoff(params)
         if results:
-            searches += 1          # a real SerpAPI search happened (billable)
+            searches += 1
             if _capped:
                 try:
                     ledger.record("serpapi", 1, kind="estimated",
@@ -290,7 +262,6 @@ def linkedin_search(business: str, api_key: str, max_results: int,
                 seen.add(link)
                 urls.append(link)
         time.sleep(sleep_s)
-    # uncapped: record the lump once (capped runs already recorded per page above)
     if ledger is not None and searches and not _capped:
         try:
             ledger.record("serpapi", searches, kind="estimated",
@@ -298,7 +269,6 @@ def linkedin_search(business: str, api_key: str, max_results: int,
         except Exception:  # noqa: BLE001
             pass
     return urls
-
 
 def build_rows(urls: list[str], email_format: str,
                email_domain: str) -> list[EmailRow]:
@@ -318,13 +288,10 @@ def build_rows(urls: list[str], email_format: str,
         rows.append(row)
     return rows
 
-
 CSV_COLUMNS = ["category", "linkedin_url", "parsed_first", "parsed_last",
                "attempted_email", "reason"]
 
-# category ordering for the output: clean first, then the altered forms, then rejected
 _CAT_ORDER = {"clean": 0, "initial_trunc": 1, "credential": 2, "rejected": 3}
-
 
 def write_csv(rows: list[EmailRow], csv_path: Path) -> None:
     ordered = sorted(rows, key=lambda r: (_CAT_ORDER.get(r.category, 9),
@@ -335,7 +302,6 @@ def write_csv(rows: list[EmailRow], csv_path: Path) -> None:
         w.writeheader()
         for r in ordered:
             w.writerow({k: getattr(r, k) for k in CSV_COLUMNS})
-
 
 def process(business: str, email_domain: str, email_format: str,
             api_key: str, outdir, max_results: int = 300,
@@ -356,19 +322,14 @@ def process(business: str, email_domain: str, email_format: str,
     print(f"[LinkThief] CSV: {csv_path}")
     return csv_path
 
-
 def prompt_business(config_default: str = "") -> str:
     from .runmode import is_unattended, answer
     if is_unattended():
-        # Prefer the persisted per-client config value; fall back to the stash
-        # (single-engagement flow). The config value is what makes the campaign
-        # child use the REAL business name instead of an empty stash.
         return (config_default or "").strip() or answer("email_business", "")
     try:
         return input("Business name (exact, as it appears on LinkedIn): ").strip()
     except EOFError:
         return ""
-
 
 def prompt_email_format(default: str = "{first}.{last}") -> str:
     """Ask the operator for the client's email format. Format changes per client,

@@ -1,4 +1,4 @@
-# Nigredo — every external command it runs (for manual testing)
+# Nigredo, every external command it runs (for manual testing)
 
 Example values used below:
   DOMAIN      = client.com
@@ -13,7 +13,7 @@ Flags in <angle brackets> are conditional (added only when that option/config is
 Everything is run from the engagement working dir.
 
 --------------------------------------------------------------------------
-## PHASE 0 — active scan (web discovery + vuln)
+## PHASE 0, active scan (web discovery + vuln)
 --------------------------------------------------------------------------
 
 # ffuf  (directory discovery; feeds feroxbuster)        [ffuf_tool.py:236]
@@ -64,7 +64,7 @@ nmap -sT -Pn -sV <ports> <host>
 nmap -sT -Pn --script banner <ports> <host>
 
 --------------------------------------------------------------------------
-## PHASE 1 — recon / OSINT   (driven by domains.txt, NOT targets.txt)
+## PHASE 1, recon / OSINT   (driven by domains.txt, NOT targets.txt)
 --------------------------------------------------------------------------
 
 # subfinder  (passive subdomain enum)                    [subdomains.py:120]
@@ -87,13 +87,13 @@ cvemap -product <product> -json -silent
 python <cloud_enum.py> -k <keyword> -l <logfile> <-qs> <-m MUTATIONS -b MUTATIONS> <extra>
 
 # DKIM selector brute (uses bundled 837-selector list)   [dkim.py]
-# (internal python resolver over dkim_selectors.txt — no external binary)
+# (internal python resolver over dkim_selectors.txt, no external binary)
 
 # exiftool  (metadata from downloaded docs)              [fileenum.py:678]
 exiftool -json -r <fields> results/client.com/files/
 
 --------------------------------------------------------------------------
-## PHASE 1 — GitHub (org secret scanning)
+## PHASE 1, GitHub (org secret scanning)
 --------------------------------------------------------------------------
 
 # trufflehog  (org scan, API, verified)                  [github_enum.py:49]
@@ -103,18 +103,18 @@ trufflehog github --org=ClientOrg --json <--token=***> <--include-members> \
 # gitleaks  (clones each public repo, scans locally)     [github_enum.py:250]
 # (per repo:)  git clone --quiet <--depth N> <clone_url> <dest>
 gitleaks git <dest> --report-format json ...
-# NOTE: gitleaks only scans LOCAL clones — no native third-party remote scan.
+# NOTE: gitleaks only scans LOCAL clones, no native third-party remote scan.
 
 --------------------------------------------------------------------------
-## PHASE 1/2 — FunnelWeb + email/breach
+## PHASE 1/2, FunnelWeb + email/breach
 --------------------------------------------------------------------------
 
 # FunnelWeb  (Playwright/patchright crawler, one per target)  [funnelweb.py:64]
 python FunnelWeb.py --url https://target/ <--workers N> <--rate-limit R> <--proxy P> <--stealth>
-# NOTE: build_command does NOT pass a page/depth limit — crawler uses its own default.
+# NOTE: build_command does NOT pass a page/depth limit, crawler uses its own default.
 # NOTE: delete stale results/<client>/**/frontier.json before a re-run (resume fix).
 
-# emailenum / snov / partyon  — API-driven (SerpAPI / Snov / DeHashed), no single CLI line
+# emailenum / snov / partyon , API-driven (SerpAPI / Snov / DeHashed), no single CLI line
 
 --------------------------------------------------------------------------
 ## The campaign child itself                              [campaign.py:520]

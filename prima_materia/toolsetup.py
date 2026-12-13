@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-toolsetup.py — install-command map + the --install-missing installer.
+toolsetup.py, install-command map + the --install-missing installer.
 
 Single source of truth for how every external tool Nigredo can use gets
 installed, plus the interactive installer that --install-missing drives and
@@ -18,7 +18,7 @@ Design (agreed):
   - Remembered skips: choices persist to .nigredo_skip_tools next to run.py so
     re-runs don't re-nag about deliberately-skipped tools.
   - Go PATH: after installing Go tools, ensure GOPATH/bin is on PATH and OFFER
-    (strongly recommend) to append it to the shell profile — since Nigredo is
+    (strongly recommend) to append it to the shell profile, since Nigredo is
     typically run in a container/VM, being heavy-handed here is fine.
   - cloud_enum: apt package is 'cloud-enum' (hyphen); the command it installs is
     'cloud_enum' (underscore). We install the hyphen, verify the underscore.
@@ -30,14 +30,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-# each tool -> how to detect it, and how to install it.
-#   check: ("bin", name) present on PATH | ("py", module) importable
-#          ("file", path) exists
-#   install: shell command string (run as-is)
-#   kind: go|apt|pip|git|special (for grouping + PATH handling)
-#   note: optional extra guidance shown to the user
 TOOLS: dict[str, dict] = {
-    # ---- Go tools (land in $GOPATH/bin, need PATH) ----
     "subfinder": {"check": ("bin", "subfinder"), "kind": "go",
                   "install": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"},
     "shuffledns": {"check": ("bin", "shuffledns"), "kind": "go",
@@ -87,7 +80,7 @@ TOOLS: dict[str, dict] = {
                           "checks out the LATEST release tag each run (the old plain "
                           "'git clone' failed silently if the folder existed, leaving "
                           "a stale build). No sudo for clone/build; only the final "
-                          "symlink needs sudo. KEEP the folder — it needs its "
+                          "symlink needs sudo. KEEP the folder, it needs its "
                           "payloads/ dir at runtime. Needs curl on PATH for a few "
                           "techniques."},
     "httpx": {"check": ("bin", "httpx"), "kind": "go",
@@ -101,7 +94,6 @@ TOOLS: dict[str, dict] = {
             "install": "go install github.com/lc/gau/v2/cmd/gau@latest",
             "note": "passive historical URL mining (Wayback/CommonCrawl/OTX/URLScan); "
                     "key-free by default"},
-    # ---- apt / system tools ----
     "nmap": {"check": ("bin", "nmap"), "kind": "apt",
              "install": "sudo apt install -y nmap"},
     "cloud-enum": {"check": ("bin", "cloud_enum"), "kind": "apt",
@@ -119,17 +111,12 @@ TOOLS: dict[str, dict] = {
                  "install": "sudo apt install -y libimage-exiftool-perl"},
     "retire": {"check": ("bin", "retire"), "kind": "npm",
                "install": "sudo npm install -g retire",
-               "note": "retire.js (FunnelWeb) — needs Node/npm; sudo for the global install"},
+               "note": "retire.js (FunnelWeb), needs Node/npm; sudo for the global install"},
     "semgrep": {"check": ("bin", "semgrep"), "kind": "pip", "pip_pkg": "semgrep"},
     "testssl.sh": {"check": ("bin", "testssl.sh"), "kind": "git",
                    "install": "git clone --depth 1 https://github.com/drwetter/testssl.sh /opt/testssl.sh "
                               "&& sudo ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh",
                    "note": "git clone + symlink into PATH"},
-    # ---- pip libs (into the SAME interpreter running nigredo) ----
-    # 'pip_pkg' is the package name; the actual command is built at runtime from
-    # sys.executable so it installs into the exact Python that imports it (avoids
-    # the uv-venv-vs-system-python mismatch where uv installs somewhere the
-    # running python can't see).
     "serpapi": {"check": ("py", "serpapi"), "kind": "pip",
                 "pip_pkg": "serpapi",
                 "note": "the code does `from serpapi import search` (the newer "
@@ -149,15 +136,11 @@ TOOLS: dict[str, dict] = {
                    "note": "hard import in nmap_parser / nessus_import / pipeline "
                            "(XXE-safe XML parsing). Also pinned in requirements.txt; "
                            "listed here so install-missing can repair a broken venv."},
-    # --- lib-only deps the PREFLIGHT gates tools on (PYLIB_REQUIREMENTS). All are
-    #     pinned in requirements.txt; listed here so `install-missing` can repair a
-    #     venv where the bulk install partially failed. Import-name != pip-name for
-    #     several, which is why a plain `pip install <import-name>` doesn't fix them.
     "dnspython": {"check": ("py", "dns"), "kind": "pip",
                   "pip_pkg": "dnspython",
                   "note": "REQUIRED by dkim (DKIM selector brute-force) and the "
                           "dnstwist NS backfill. Imports as 'dns' but the pip "
-                          "package is 'dnspython' — this mismatch is why a missing "
+                          "package is 'dnspython', this mismatch is why a missing "
                           "'dns' lib keeps dkim at [SKIP]."},
     "requests": {"check": ("py", "requests"), "kind": "pip",
                  "pip_pkg": "requests",
@@ -176,7 +159,6 @@ TOOLS: dict[str, dict] = {
                              "system libmagic (Debian/Kali: apt install libmagic1)."},
 }
 
-
 def _installed(tool: str) -> bool:
     spec = TOOLS.get(tool, {})
     check = spec.get("check")
@@ -192,11 +174,9 @@ def _installed(tool: str) -> bool:
         return Path(val).is_file()
     return False
 
-
 def missing_tools() -> list[str]:
     """Names of every mapped tool NOT currently present."""
     return [t for t in TOOLS if not _installed(t)]
-
 
 def _uv_bin() -> str:
     """Locate uv even under sudo (sudo often strips the user's cargo/bin from
@@ -210,7 +190,6 @@ def _uv_bin() -> str:
                  Path("/usr/local/bin/uv")):
         if cand.is_file():
             return str(cand)
-    # sudo case: check the invoking user's home too
     sudo_user = os.environ.get("SUDO_USER")
     if sudo_user:
         try:
@@ -221,29 +200,19 @@ def _uv_bin() -> str:
                     return str(cand)
         except (KeyError, ImportError):
             pass
-    return "uv"   # last resort — assume it's on PATH
-
+    return "uv"
 
 def install_command(tool: str) -> str:
     spec = TOOLS.get(tool, {})
-    # pip tools: install with uv into the ACTIVE venv (the one nigredo runs in,
-    # since you launch via `uv run python run.py`). uv installs into the venv it
-    # detects, so deps land exactly where nigredo imports them.
     if spec.get("kind") == "pip" and spec.get("pip_pkg"):
         return f"{_uv_bin()} pip install {spec['pip_pkg']}"
     return spec.get("install", "")
 
-
 def tool_note(tool: str) -> str:
     return TOOLS.get(tool, {}).get("note", "")
 
-
-# ---- remembered skips ----
-
 def _skip_file() -> Path:
-    # next to run.py (the top folder) — cwd is typically that folder
     return Path("./.nigredo_skip_tools")
-
 
 def load_skips() -> set:
     f = _skip_file()
@@ -251,15 +220,11 @@ def load_skips() -> set:
         return {ln.strip() for ln in f.read_text().splitlines() if ln.strip()}
     return set()
 
-
 def save_skips(skips: set) -> None:
     try:
         _skip_file().write_text("\n".join(sorted(skips)) + "\n")
     except OSError:
         pass
-
-
-# ---- Go PATH handling ----
 
 def _gobin() -> str:
     try:
@@ -270,10 +235,8 @@ def _gobin() -> str:
             return str(Path(gopath) / "bin")
     except Exception:  # noqa: BLE001
         pass
-    # fallback to the conventional location
     home = os.environ.get("HOME", "/root")
     return str(Path(home) / "go" / "bin")
-
 
 def ensure_go_path_offer() -> None:
     """If GOPATH/bin isn't on PATH, strongly recommend adding it to the shell
@@ -303,15 +266,11 @@ def ensure_go_path_offer() -> None:
     else:
         print(f"    skipped. Add this yourself if Go tools go missing: {line}")
 
-
-# ---- the interactive installer ----
-
 def run_installer(only: list[str] | None = None) -> int:
     """Interactive numbered installer for missing tools.
     only: restrict to this subset (e.g. tools this run needs); default = all."""
     remembered = load_skips()
     miss = [t for t in missing_tools() if (only is None or t in only)]
-    # don't re-nag about deliberately-skipped tools
     miss = [t for t in miss if t not in remembered]
 
     if not miss:
@@ -320,7 +279,7 @@ def run_installer(only: list[str] | None = None) -> int:
         return 0
 
     print("\n" + "=" * 64)
-    print(" MISSING TOOLS — you should install everything for full coverage")
+    print(" MISSING TOOLS, you should install everything for full coverage")
     print("=" * 64)
     import sys as _sys
     print(f" pip tools install via uv into the active venv")
@@ -358,8 +317,7 @@ def run_installer(only: list[str] | None = None) -> int:
         cmd = install_command(t)
         print(f"\n[install] {t}: {cmd}")
         try:
-            # nosec B602 — cmd built from install_command(t); t is a key from the
-            # static TOOLS dict, no user input reaches this shell.
+            # nosec B602, cmd built from install_command(t); t is a key from the
             subprocess.run(cmd, shell=True, check=False)  # nosec B602
         except Exception as e:  # noqa: BLE001
             print(f"[install] {t} FAILED: {e}")
@@ -369,33 +327,26 @@ def run_installer(only: list[str] | None = None) -> int:
             continue
         if TOOLS.get(t, {}).get("kind") == "go":
             installed_go = True
-        # post-install steps (e.g. patchright needs its browser downloaded)
         post = TOOLS.get(t, {}).get("post")
         if post == "patchright_browser":
             pw_cmd = f"{_uv_bin()} run patchright install chromium"
             print(f"[install] {t}: fetching chromium ({pw_cmd})")
             try:
-                # nosec B602 — pw_cmd is a fully static string (_uv_bin() returns a
-                # resolved binary path); no user input reaches this shell.
+                # nosec B602, pw_cmd is a fully static string (_uv_bin() returns a
                 subprocess.run(pw_cmd, shell=True, check=False)  # nosec B602
             except Exception as e:  # noqa: BLE001
-                print(f"[install] chromium fetch failed: {e} — run manually: {pw_cmd}")
-            # Browser SYSTEM libraries — without these the downloaded chromium won't
-            # LAUNCH on Debian/Kali (setup.sh does the same via `install-deps`). Needs
-            # root, so best-effort under sudo; harmless / no-op on non-Debian.
+                print(f"[install] chromium fetch failed: {e}, run manually: {pw_cmd}")
             deps_cmd = f"sudo {_uv_bin()} run patchright install-deps chromium"
             print(f"[install] {t}: installing browser system deps ({deps_cmd})")
             try:
-                # nosec B602 — deps_cmd is a fully static string (_uv_bin() returns a
-                # resolved binary path); no user input reaches this shell.
+                # nosec B602, deps_cmd is a fully static string (_uv_bin() returns a
                 subprocess.run(deps_cmd, shell=True, check=False)  # nosec B602
             except Exception as e:  # noqa: BLE001
-                print(f"[install] browser deps failed: {e} — run manually: {deps_cmd}")
-        # verify
+                print(f"[install] browser deps failed: {e}, run manually: {deps_cmd}")
         if _installed(t):
             print(f"[install] {t} OK")
         else:
-            print(f"[install] {t} still not detected — may need PATH/shell reload")
+            print(f"[install] {t} still not detected, may need PATH/shell reload")
 
     if installed_go:
         ensure_go_path_offer()

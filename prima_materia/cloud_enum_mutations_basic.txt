@@ -1,4 +1,4 @@
-# cloud_enum "normal" (default) mutations list — curated subset of cloud_enum's
+# cloud_enum "normal" (default) mutations list, curated subset of cloud_enum's
 # stock enum_tools/fuzz.txt, kept to the names humans most commonly use in real
 # cloud storage bucket/blob/container names.
 #

@@ -1,18 +1,18 @@
-"""api_budget.py — shared API credit tracking + optional caps for paid-API tools.
+"""api_budget.py, shared API credit tracking + optional caps for paid-API tools.
 
 Design (per the engagement's credit-safety model):
-  TRACK — transparency (always on):
+  TRACK, transparency (always on):
       * CreditLedger records spend per tool, marked 'reported' (the API told us
         the real number) or 'estimated' (we inferred it from our own model).
         Printed to the terminal and totalled in the final report.
-  CAP — optional ceiling (OFF by default):
+  CAP, optional ceiling (OFF by default):
       * if a per-tool credit cap is set in config (default: unset/None = no
         cap, full coverage), the ledger enforces it (record() raises
         BudgetExceeded, would_exceed() checks ahead of spend) and the tool stops.
 
 Caps are OFF by default: full coverage out of the box. The APIs cap their own
 spend server-side and the cost is billed to the client; this module's job is to
-REPORT cost transparently and, optionally, to gate it — not to gate by default.
+REPORT cost transparently and, optionally, to gate it, not to gate by default.
 
 Note: anti-hang polling and per-request caching were previously scaffolded here
 but were never wired in; each paid tool implements its own timeouts/caching
@@ -26,20 +26,15 @@ import os
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
-
-# ---------------------------------------------------------------- ledger ----
-
 @dataclass
 class CreditEntry:
     tool: str
     credits: float
-    kind: str        # "reported" (API told us) or "estimated" (we inferred)
+    kind: str
     note: str = ""
 
-
 class BudgetExceeded(Exception):
-    """Raised when a tool's optional credit cap is reached — caller stops."""
-
+    """Raised when a tool's optional credit cap is reached, caller stops."""
 
 class CreditLedger:
     """Tracks credit spend across the run. One ledger per engagement, persisted
@@ -48,13 +43,8 @@ class CreditLedger:
     def __init__(self, outdir: Path, caps: dict | None = None):
         self.outdir = Path(outdir)
         self.path = self.outdir / ".api_credits.json"
-        self.caps = caps or {}          # {tool: max_credits}; absent/None = no cap
+        self.caps = caps or {}
         self.entries: list[CreditEntry] = []
-        # Optional CAMPAIGN-WIDE cap counter. When several clients run in parallel
-        # off ONE shared API key, the campaign launcher sets NIGREDO_SHARED_LEDGER
-        # to a single file so a per-tool cap is a true campaign ceiling (not
-        # `cap` x client-count). Absent (a normal single run) -> cap is per-run,
-        # unchanged. ONLY the cap uses this; per-client reporting stays local.
         _sp = os.environ.get("NIGREDO_SHARED_LEDGER")
         self._shared_path: Path | None = Path(_sp) if _sp else None
         self._load()
@@ -74,7 +64,6 @@ class CreditLedger:
         except OSError:
             pass
 
-    # ---- campaign-wide shared cap counter (optional) ----
     @contextlib.contextmanager
     def _shared_lock(self):
         """Exclusive lock around the shared counter's read-modify-write so two
@@ -120,7 +109,7 @@ class CreditLedger:
         Advisory only; record() re-checks authoritatively under the lock."""
         cap = self.caps.get(tool)
         if cap is None:
-            return False           # no cap -> never exceeds
+            return False
         base = (self._shared_read().get(tool, 0.0)
                 if self._shared_path is not None else self.spent(tool))
         return (base + credits) > cap
@@ -132,8 +121,6 @@ class CreditLedger:
         cap = self.caps.get(tool)
         if cap is not None:
             if self._shared_path is not None:
-                # campaign-wide: check-and-increment atomically under the lock so
-                # N parallel clients on one key share a single ceiling.
                 with self._shared_lock():
                     totals = self._shared_read()
                     prior = totals.get(tool, 0.0)
@@ -141,13 +128,13 @@ class CreditLedger:
                         raise BudgetExceeded(
                             f"{tool} credit cap reached ({prior:.0f}"
                             f"+{credits:.0f} > {cap} cap, campaign-wide) "
-                            f"— stopping {tool}")
+                            f",  stopping {tool}")
                     totals[tool] = prior + credits
                     self._shared_write(totals)
             elif (self.spent(tool) + credits) > cap:
                 raise BudgetExceeded(
                     f"{tool} credit cap reached ({self.spent(tool):.0f}"
-                    f"+{credits:.0f} > {cap} cap) — stopping {tool}")
+                    f"+{credits:.0f} > {cap} cap), stopping {tool}")
         self.entries.append(CreditEntry(tool, float(credits), kind, note))
         self._save()
         tag = "reported" if kind == "reported" else "~estimated"

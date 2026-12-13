@@ -1,8 +1,8 @@
-"""cvemap_tool.py — CVE enrichment for discovered technologies (ProjectDiscovery cvemap).
+"""cvemap_tool.py, CVE enrichment for discovered technologies (ProjectDiscovery cvemap).
 
 The "new rock to look under": after web_discovery (httpx -tech-detect) and shodan
 (CPEs) identify what software the target runs, we feed that unique technology list
-to ProjectDiscovery's `cvemap` to surface known CVEs — with EPSS score, CISA-KEV
+to ProjectDiscovery's `cvemap` to surface known CVEs, with EPSS score, CISA-KEV
 status, and public-PoC / nuclei-template availability per CVE.
 
 Passive: cvemap queries CVE databases (NVD/CISA/etc.), NOT the target. It's a
@@ -15,7 +15,7 @@ Graceful skip if absent.
 """
 from __future__ import annotations
 
-import csv   # module-level: collect_technologies' shodan-CPE block uses csv.DictReader
+import csv
 
 import json
 import re
@@ -24,17 +24,13 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-
 def cvemap_available() -> bool:
     return shutil.which("cvemap") is not None
 
-
-# techs that are too generic to yield useful CVE mappings (noise filter)
 _SKIP_TECH = {
     "html", "css", "javascript", "json", "xml", "http", "https", "html5",
     "gzip", "chunked", "utf-8", "cloudflare", "amazon", "google", "font",
 }
-
 
 @dataclass
 class CVEHit:
@@ -43,9 +39,9 @@ class CVEHit:
     severity: str = ""
     cvss: str = ""
     epss: str = ""
-    is_kev: bool = False          # CISA Known-Exploited
-    has_poc: bool = False         # public PoC exists
-    has_template: bool = False    # nuclei template exists
+    is_kev: bool = False
+    has_poc: bool = False
+    has_template: bool = False
     description: str = ""
 
     def as_row(self) -> list:
@@ -59,7 +55,6 @@ class CVEHit:
         return [self.product, self.cve_id, self.severity, self.cvss, self.epss,
                 ", ".join(flags), self.description[:200]]
 
-
 def _clean_products(techs: list[str]) -> list[str]:
     """Normalize + dedupe the discovered technology names into cvemap queries.
     Strips version numbers (cvemap matches on product name), drops generic noise."""
@@ -67,7 +62,6 @@ def _clean_products(techs: list[str]) -> list[str]:
     for t in techs:
         if not t:
             continue
-        # split "nginx:1.21.0" or "nginx 1.21.0" -> "nginx"
         name = re.split(r"[:\s/]", t.strip())[0].lower()
         name = re.sub(r"[^a-z0-9._-]", "", name)
         if not name or name in _SKIP_TECH or len(name) < 2:
@@ -77,7 +71,6 @@ def _clean_products(techs: list[str]) -> list[str]:
             out.append(name)
     return out
 
-
 def collect_technologies(outdir: Path) -> list[str]:
     """Gather the unique technology list from httpx tech-detect + shodan CPEs +
     FunnelWeb's crawl (server/CDN/framework signals). FunnelWeb crawls the live
@@ -85,9 +78,6 @@ def collect_technologies(outdir: Path) -> list[str]:
     findings are a real third source of products to CVE-map."""
     techs: list[str] = []
 
-    # httpx tech-detect: web_discovery writes httpx_output.jsonl (NOT a CSV). Read
-    # it via the shared parser so cvemap actually sees httpx's detected tech — the
-    # old httpx_*.csv glob matched nothing, silently losing this whole source.
     try:
         from .web_discovery import parse_httpx
         for row in parse_httpx(outdir / "httpx_output.jsonl"):
@@ -98,7 +88,6 @@ def collect_technologies(outdir: Path) -> list[str]:
     except Exception:  # noqa: BLE001
         pass
 
-    # shodan CPEs (shodan_*.csv has a CPEs column; also parse cpe:2.3 strings)
     for p in outdir.glob("shodan_*.csv"):
         try:
             with open(p, newline="", encoding="utf-8", errors="replace") as f:
@@ -107,35 +96,22 @@ def collect_technologies(outdir: Path) -> list[str]:
                     cpev = row.get("CPEs") or row.get("cpes") or ""
                     for cpe in re.split(r"[,;]", cpev):
                         cpe = cpe.strip()
-                        # cpe:2.3:a:vendor:product:version -> product
                         m = re.match(r"cpe:2\.3:[aho]:[^:]+:([^:]+):", cpe)
                         if m:
-                            # keep the CPE product verbatim (e.g. "http_server").
-                            # Do NOT turn "_" into " " — _clean_products splits on
-                            # whitespace and would reduce "http server" to "http",
-                            # which is in _SKIP_TECH, silently dropping Apache HTTP
-                            # Server (and every vendor:multi_word_product CPE).
                             techs.append(m.group(1))
                         elif cpe:
                             techs.append(cpe)
         except OSError:
             pass
 
-    # FunnelWeb crawl output: its report.csv carries Category/Detail rows, some of
-    # which are technology/server/CDN/framework signals. Harvest those so the
-    # crawler's discoveries reach cvemap (and, downstream, Cache). FunnelWeb writes
-    # under funnelweb_*/report.csv (per-domain) or a report.csv it locates.
     techs += collect_funnelweb_technologies(outdir)
 
     return _clean_products(techs)
 
-
-# Category labels in FunnelWeb's report.csv that carry technology/product signals.
 _FW_TECH_CATEGORIES = {
     "technology", "technologies", "tech", "server", "cdn", "framework",
     "powered-by", "x-powered-by", "generator", "software", "waf", "webserver",
 }
-
 
 def collect_funnelweb_technologies(outdir: Path) -> list[str]:
     """Read FunnelWeb report.csv files and pull technology-relevant rows.
@@ -146,7 +122,6 @@ def collect_funnelweb_technologies(outdir: Path) -> list[str]:
     """
     import csv
     found: list[str] = []
-    # search both the per-domain funnelweb dirs and any stray report.csv
     candidates = list(outdir.glob("funnelweb_*/report.csv"))
     candidates += list(outdir.glob("**/report.csv"))
     seen_files = set()
@@ -159,7 +134,6 @@ def collect_funnelweb_technologies(outdir: Path) -> list[str]:
             with open(p, newline="", encoding="utf-8", errors="replace") as f:
                 r = csv.reader(f)
                 header = next(r, None)
-                # locate Category + Detail columns (default 0,1)
                 ci, di = 0, 1
                 if header:
                     low = [h.strip().lower() for h in header]
@@ -174,25 +148,20 @@ def collect_funnelweb_technologies(outdir: Path) -> list[str]:
                     detail = (row[di] or "").strip()
                     if not detail:
                         continue
-                    # tech-relevant category, or a CDN header signal
                     if cat in _FW_TECH_CATEGORIES or cat.startswith("header:") \
                             or "cdn" in cat or "server" in cat:
-                        # strip a leading 'header:' marker FunnelWeb uses for CDN hits
                         detail = re.sub(r"^header:\s*", "", detail, flags=re.I)
                         found.append(detail)
         except (OSError, StopIteration):
             pass
     return found
 
-
-
-
 def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEHit]:
     """Query cvemap for one product, return parsed CVE hits.
 
     api_key: a ProjectDiscovery PDCP key. When set it is passed via the PDCP_API_KEY
     env var so cvemap runs AUTHENTICATED (much higher CVE-API rate limit). Blank =
-    free/anonymous tier (works, but ProjectDiscovery throttles it — that's why the
+    free/anonymous tier (works, but ProjectDiscovery throttles it, that's why the
     stage crawls without a key)."""
     import os as _os
     cmd = ["cvemap", "-product", product, "-json", "-silent"]
@@ -212,7 +181,6 @@ def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEH
 
     out = proc.stdout or ""
     hits: list[CVEHit] = []
-    # cvemap -json emits a JSON array (or JSONL depending on version); handle both
     records = []
     out = out.strip()
     if not out:
@@ -236,7 +204,6 @@ def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEH
         cve_id = rec.get("cve_id") or rec.get("id") or ""
         if not cve_id:
             continue
-        # severity / cvss can live in a few shapes across cvemap versions
         sev = (rec.get("severity") or rec.get("cvss_severity") or "").upper()
         cvss = str(rec.get("cvss_score") or rec.get("cvss") or "")
         epss_obj = rec.get("epss") or {}
@@ -252,18 +219,17 @@ def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEH
                            has_template=has_template, description=desc))
     return hits
 
-
 def process(outdir: Path, command_log: Path, max_products: int = 40,
             dry_run: bool = False, api_key: str = "") -> list[CVEHit]:
     """Full pass: collect discovered tech -> cvemap each -> write findings CSV.
     Returns all CVE hits (empty if cvemap missing or no tech found).
 
     api_key: optional ProjectDiscovery PDCP key. With it, cvemap runs authenticated
-    (higher rate limit); without it, the free/anonymous tier is used (slower — PD
+    (higher rate limit); without it, the free/anonymous tier is used (slower, PD
     throttles it)."""
     outdir = Path(outdir)
     if not cvemap_available():
-        print("[cvemap] not installed — skipping tech CVE lookup "
+        print("[cvemap] not installed, skipping tech CVE lookup "
               "(go install github.com/projectdiscovery/cvemap/cmd/cvemap@latest)")
         return []
 
@@ -273,7 +239,7 @@ def process(outdir: Path, command_log: Path, max_products: int = 40,
               "or shodan CPEs first)")
         return []
     products = products[:max_products]
-    _tier = "authenticated (PDCP key)" if api_key else ("free/anonymous tier — "
+    _tier = "authenticated (PDCP key)" if api_key else ("free/anonymous tier, "
             "ProjectDiscovery rate-limits this, so it can be slow; add a free PDCP "
             "key to speed it up")
     print(f"[cvemap] looking up CVEs for {len(products)} discovered tech "
@@ -295,7 +261,6 @@ def process(outdir: Path, command_log: Path, max_products: int = 40,
             print(f"[cvemap] {prod}: {len(hits)} CVE(s)"
                   f"{f', {kev} KEV' if kev else ''}")
 
-    # sort: KEV first, then by severity, then EPSS desc
     sev_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
     def _epss_val(h):
@@ -305,7 +270,6 @@ def process(outdir: Path, command_log: Path, max_products: int = 40,
             return 0.0
     all_hits.sort(key=lambda h: (not h.is_kev, sev_rank.get(h.severity, 4), _epss_val(h)))
 
-    # write findings CSV
     out_csv = outdir / "cvemap_findings.csv"
     import csv as _csv
     with open(out_csv, "w", newline="", encoding="utf-8") as f:

@@ -14,11 +14,11 @@ httpx already fingerprints each live URL (its 'webserver' header and detected
 'tech') into httpx_output.jsonl. We read that and hand each target only the
 extensions that match its stack.
 
-SAFETY RULE — NEVER UNDER-COVER
+SAFETY RULE, NEVER UNDER-COVER
 -------------------------------
 We trim ONLY when we positively recognize a platform/language for that exact
 host. If the host was never fingerprinted, or the signals are ambiguous (two
-stacks at once), we return the caller's configured list unchanged — i.e. exactly
+stacks at once), we return the caller's configured list unchanged, i.e. exactly
 today's behavior. Trimming is a confident optimization, never a guess that could
 drop a real finding.
 
@@ -32,16 +32,8 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Statics worth requesting on any known stack.
 _STATIC = ["html", "txt"]
 
-# Each entry: (name, [signal substrings matched against 'webserver tech',
-# lowercased], [extensions WITHOUT a leading dot]).
-#
-# Signals are chosen to be specific. Note the deliberate ABSENCE of a bare
-# "java" signal: httpx reports "JavaScript" on almost every site, and "java"
-# is a substring of "javascript" — matching it would misfire the Java set
-# everywhere. We match concrete Java servers/frameworks instead.
 _STACKS: list[tuple[str, list[str], list[str]]] = [
     ("iis",
      ["microsoft-iis", "iis/", "asp.net", "aspnet", "x-aspnet"],
@@ -58,7 +50,6 @@ _STACKS: list[tuple[str, list[str], list[str]]] = [
       "codeigniter", "magento", "typo3", "prestashop", "moodle"],
      ["php", "phtml", "php5", "inc"]),
 ]
-
 
 def _keys(url: str) -> tuple[str, str]:
     """Return (host, host:port) lookup keys for a URL. Port is resolved from the
@@ -78,10 +69,8 @@ def _keys(url: str) -> tuple[str, str]:
         port = 443 if p.scheme == "https" else 80
     return host, f"{host}:{port}"
 
-
 def _dedupe(items: list[str]) -> list[str]:
     return list(dict.fromkeys(e for e in items if e))
-
 
 def _match(blob: str) -> list[str]:
     """Return the extension set for a 'webserver tech' blob, or [] when we are
@@ -93,11 +82,10 @@ def _match(blob: str) -> list[str]:
         return []
     return _dedupe(hits[0] + _STATIC)
 
-
 def build_index(outdir) -> dict[str, str]:
     """Build {host and host:port -> 'webserver tech' blob} from httpx_output.jsonl.
 
-    Returns {} if the file is missing (httpx has not run yet) — callers then get
+    Returns {} if the file is missing (httpx has not run yet), callers then get
     their configured list, so a missing fingerprint is never worse than today.
 
     Per-port keys are kept separate; the host-only key merges all ports' blobs.
@@ -118,50 +106,27 @@ def build_index(outdir) -> dict[str, str]:
             continue
         host, hostport = _keys(r.get("url", ""))
         if hostport and hostport not in index:
-            index[hostport] = blob          # exact port: first row wins, kept clean
+            index[hostport] = blob
         if host:
             index[host] = (index.get(host, "") + " " + blob).strip()
     return index
-
 
 def select_extensions(url: str, index: dict[str, str], fallback_csv: str) -> str:
     """Return a comma-joined extension list (no dots) for this target.
 
     Trims to the host's detected stack only when confident; otherwise returns
-    fallback_csv unchanged. Pure function of its inputs — easy to test."""
+    fallback_csv unchanged. Pure function of its inputs, easy to test."""
     host, hostport = _keys(url)
     blob = index.get(hostport) or index.get(host)
     if not blob:
-        return fallback_csv                 # not fingerprinted -> behave as today
+        return fallback_csv
     exts = _match(blob)
     if not exts:
-        return fallback_csv                 # ambiguous / unknown stack -> as today
+        return fallback_csv
     return ",".join(exts)
 
-
-# ---------------------------------------------------------------------------
-# Tech-aware WORDLIST selection + high-value path bundle.
-#
-# Extensions (above) cut wasted sweeps; the wordlist is the other half. On a
-# POSITIVELY identified product we swap the generic raft list for the list that
-# was MADE for that stack, and we always check a tiny bundle of that stack's
-# crown-jewel paths. When we cannot identify the product, the caller keeps its
-# configured (raft-medium) list, so an unknown host is never under-covered.
-#
-# Detection here is ORDERED and specific-first (most specific product wins),
-# unlike the coarse extension matcher above. Wordlist names are the CURRENT
-# SecLists paths (verified against the official repo on 2026-12-11); older flat
-# names are listed as fallbacks, and '*' entries are globbed, because SecLists
-# 2025.1 reorganized these into subfolders. Every path is resolved against the
-# ACTUAL install and falls back to raft when absent — the page's own advice
-# ("confirm paths against the installed tree").
-#
-# High-value paths come from the operator's own Part-13 fingerprint table.
-# They are stored WITHOUT a leading slash so they work as FUZZ words.
 _SECLISTS_WC = ("Discovery", "Web-Content")
 
-# (name, [signals], [wordlist candidates rel to Web-Content | [] = keep raft],
-#  [high-value paths])
 _PRODUCTS: list[tuple[str, list[str], list[str], list[str]]] = [
     ("wordpress", ["wordpress", "wp-"], ["CMS/wordpress.fuzz.txt"],
      ["wp-login.php", "wp-admin/", "wp-json/wp/v2/users", "xmlrpc.php",
@@ -222,18 +187,16 @@ _PRODUCTS: list[tuple[str, list[str], list[str], list[str]]] = [
      ["nginx_status", "basic_status", "status", ".well-known/"]),
 ]
 
-
 def _detect_product(blob: str):
     """Return the first (most specific) matching _PRODUCTS entry, or None.
 
     Ordered, specific-first: a WordPress-on-Apache host resolves to 'wordpress',
     not 'apache', because wordpress is listed earlier. No ambiguity fallback here
-    (unlike extensions) — specificity order is the tie-break."""
+    (unlike extensions), specificity order is the tie-break."""
     for entry in _PRODUCTS:
         if any(s in blob for s in entry[1]):
             return entry
     return None
-
 
 def _product_for(url: str, index: dict[str, str]):
     host, hostport = _keys(url)
@@ -241,7 +204,6 @@ def _product_for(url: str, index: dict[str, str]):
     if not blob:
         return None
     return _detect_product(blob)
-
 
 def _resolve_seclists(cand: str) -> str:
     """Resolve a Web-Content-relative candidate (possibly a glob) to an absolute
@@ -265,7 +227,6 @@ def _resolve_seclists(cand: str) -> str:
     p = wc / cand
     return str(p) if p.is_file() else ""
 
-
 def select_wordlist(url: str, index: dict[str, str], fallback: str = "") -> str:
     """Return the stack-specific SecLists wordlist path for this host, or
     `fallback` (the caller's configured raft list) when the product is unknown,
@@ -275,13 +236,12 @@ def select_wordlist(url: str, index: dict[str, str], fallback: str = "") -> str:
     returns THAT list in place of raft. Everything else returns `fallback`."""
     prod = _product_for(url, index)
     if not prod or not prod[2]:
-        return fallback                     # unknown, or framework with no list
+        return fallback
     for cand in prod[2]:
         resolved = _resolve_seclists(cand)
         if resolved:
             return resolved
-    return fallback                         # named list not on disk -> raft
-
+    return fallback
 
 def highvalue_paths(url: str, index: dict[str, str]) -> tuple[str, list[str]]:
     """Return (product_name, [high-value paths]) for this host, or ("", [])."""
@@ -289,7 +249,6 @@ def highvalue_paths(url: str, index: dict[str, str]) -> tuple[str, list[str]]:
     if not prod or not prod[3]:
         return "", []
     return prod[0], list(prod[3])
-
 
 def highvalue_file(url: str, index: dict[str, str], outdir) -> str:
     """Write this host's stack high-value paths to outdir/highvalue_<stack>.txt

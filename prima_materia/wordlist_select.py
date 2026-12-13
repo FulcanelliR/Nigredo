@@ -1,4 +1,4 @@
-"""Wordlist size selection — a small/medium/large chooser presented at preflight
+"""Wordlist size selection, a small/medium/large chooser presented at preflight
 for the content-discovery tools (ffuf, feroxbuster).
 
 Maps a size choice to the matching SecLists 'raft' wordlist for the requested
@@ -11,11 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# SecLists raft variants. These are the standard install paths on Kali.
 _RAFT_BASE = "/usr/share/seclists/Discovery/Web-Content"
 
-# type -> {size -> filename}. 'words' and 'directories' use the lowercase raft
-# variants (matches the tool defaults we ship); 'files' likewise.
 _RAFT = {
     "directories": {
         "s": "raft-small-directories-lowercase.txt",
@@ -34,25 +31,22 @@ _RAFT = {
     },
 }
 
-# approximate line counts, shown so the operator understands the cost
 _APPROX = {
     "directories": {"s": "~18k", "m": "~30k", "l": "~62k"},
     "words":       {"s": "~18k", "m": "~40k", "l": "~92k"},
     "files":       {"s": "~11k", "m": "~17k", "l": "~37k"},
 }
 
-
 def raft_path(list_type: str, size: str) -> str:
     """Return the absolute raft wordlist path for a type + size (s/m/l).
 
     Resolves the SecLists base dynamically (it isn't always at /usr/share/seclists
-    — apt, manual clone, /opt, ~/.local all differ), so ffuf/feroxbuster find the
+   , apt, manual clone, /opt, ~/.local all differ), so ffuf/feroxbuster find the
     rafts wherever SecLists actually lives instead of silently skipping.
     """
     fn = _RAFT.get(list_type, {}).get(size)
     if not fn:
         return ""
-    # Try the real SecLists base first; fall back to the hardcoded default.
     try:
         from .tools import find_seclists_base
         base = find_seclists_base()
@@ -60,14 +54,11 @@ def raft_path(list_type: str, size: str) -> str:
         base = None
     if base:
         wc = Path(base) / "Discovery" / "Web-Content"
-        # try the exact (lowercase) filename, then the non-lowercase variant —
-        # some SecLists versions ship one but not the other.
         for candidate_fn in (fn, fn.replace("-lowercase", "")):
             cand = wc / candidate_fn
             if cand.is_file():
                 return str(cand)
     return str(Path(_RAFT_BASE) / fn)
-
 
 def prompt_size(list_type: str, tool: str, default_size: str = "m",
                 dry_run: bool = False) -> str:
@@ -105,14 +96,10 @@ def prompt_size(list_type: str, tool: str, default_size: str = "m",
         label = {"s": "small", "m": "medium", "l": "large"}[chosen]
         print(f"  {tool} {list_type}: {label} -> {path}")
         return path
-    # The chosen raft file isn't at the default SecLists path. We STILL made the
-    # size choice with the operator above; return "" so the caller prompts for
-    # the actual wordlist path (rather than silently using a config default the
-    # operator never saw).
     from .runmode import is_unattended as _iu
     if path and not _iu() and not dry_run:
         print(f"  {tool} {list_type}: '{chosen}' size chosen, but the raft file "
-              f"isn't at {path} — you'll be asked for the wordlist path next.")
+              f"isn't at {path}, you'll be asked for the wordlist path next.")
     elif path:
         print(f"  {tool} {list_type}: chosen raft file not found ({path}); "
               f"falling back to configured default")

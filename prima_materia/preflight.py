@@ -11,32 +11,28 @@ import os
 import shutil
 from dataclasses import dataclass, field
 
-
-# tool -> external binaries it needs on PATH
 BINARY_REQUIREMENTS = {
     "dnsrecon": ["dnsrecon"],
     "dnstwist": ["dnstwist"],
     "subdomains": ["subfinder", "shuffledns", "dnsx"],
-    "takeover": ["nuclei"],   # dedicated nuclei takeover-template pass
-    "submutate": ["dnsx"],    # shuffledns + httpx + wordsegment all optional
-    "cvemap": ["cvemap"],      # CVE lookup on discovered tech (optional)
+    "takeover": ["nuclei"],
+    "submutate": ["dnsx"],
+    "cvemap": ["cvemap"],
     "trufflehog": ["trufflehog"],
-    "gitleaks": ["gitleaks", "git"],   # git needed to clone org repos
+    "gitleaks": ["gitleaks", "git"],
 }
 
-# tool -> python modules it needs importable
 PYLIB_REQUIREMENTS = {
-    "dkim": ["dns"],                      # dnspython
-    "fileenum": ["requests", "serpapi"],  # bs4/pypdf/etc are optional, degrade
+    "dkim": ["dns"],
+    "fileenum": ["requests", "serpapi"],
     "emailenum": ["serpapi"],
     "snov": ["requests"],
     "buckets": ["requests"],
     "trufflehog": ["requests"],
     "gitleaks": ["requests"],
-    "funnelweb": ["patchright", "aiohttp", "aiofiles", "magic"],  # heavy deps
+    "funnelweb": ["patchright", "aiohttp", "aiofiles", "magic"],
 }
 
-# tool -> (env var, human label) credentials it needs
 CREDENTIAL_REQUIREMENTS = {
     "fileenum": [("SERPAPI_KEY", "SerpAPI key")],
     "emailenum": [("SERPAPI_KEY", "SerpAPI key")],
@@ -44,7 +40,6 @@ CREDENTIAL_REQUIREMENTS = {
              ("SNOV_CLIENT_SECRET", "Snov client secret")],
     "buckets": [("GRAYHAT_API_KEY", "GrayHatWarfare API key")],
 }
-
 
 @dataclass
 class ToolStatus:
@@ -55,14 +50,12 @@ class ToolStatus:
     missing_creds: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
-
 def _module_importable(mod: str) -> bool:
     import importlib.util
     try:
         return importlib.util.find_spec(mod) is not None
     except (ImportError, ValueError, ModuleNotFoundError):
         return False
-
 
 def check_tool(name: str,
                config_keys: dict | None = None) -> ToolStatus:
@@ -73,7 +66,6 @@ def check_tool(name: str,
                    if not _module_importable(m)]
     missing_cred = []
     for env_var, label in CREDENTIAL_REQUIREMENTS.get(name, []):
-        # satisfied by env var or by an explicit config entry
         if not os.getenv(env_var) and not config_keys.get(env_var):
             missing_cred.append(label)
 
@@ -99,7 +91,6 @@ def check_tool(name: str,
             except Exception:
                 notes.append("python-magic present but libmagic system lib missing")
         if shutil.which("exiftool") is None:
-            # soft: crawler runs without it, just skips metadata extraction
             soft_notes.append("exiftool not on PATH (metadata scan will be skipped)")
 
     ready = not (missing_bin or missing_lib or missing_cred or notes)
@@ -108,16 +99,13 @@ def check_tool(name: str,
                       missing_pylibs=missing_lib, missing_creds=missing_cred,
                       notes=notes)
 
-
 PHASE1_TOOLS = ["dnsrecon", "dnstwist", "subdomains", "takeover", "submutate", "cvemap", "dkim", "fileenum", "buckets", "cloud_enum", "trufflehog", "gitleaks", "funnelweb"]
 PHASE2_TOOLS = ["emailenum", "partyon", "snov"]
-
 
 def run_preflight(tools: list[str],
                   config_keys: dict | None = None) -> dict[str, ToolStatus]:
     return {t: check_tool(t,
                           config_keys=config_keys) for t in tools}
-
 
 def format_preflight(statuses: dict[str, "ToolStatus"]) -> str:
     lines = ["Preflight check:"]

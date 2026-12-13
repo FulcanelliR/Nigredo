@@ -1,4 +1,4 @@
-"""Central worksheet styling — one look, applied everywhere.
+"""Central worksheet styling, one look, applied everywhere.
 
 Every sheet-builder used to repeat its own header/fill/width block, so the
 workbook drifted into 24 slightly-different styles. This module is the single
@@ -14,20 +14,17 @@ from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-# --- design tokens -----------------------------------------------------------
 FONT = "Roboto"
 FONT_SIZE = 11
 
-HEADER_FILL = PatternFill("solid", fgColor="1F2937")     # dark slate
+HEADER_FILL = PatternFill("solid", fgColor="1F2937")
 HEADER_FONT = Font(name=FONT, size=FONT_SIZE, bold=True, color="FFFFFF")
 BODY_FONT = Font(name=FONT, size=FONT_SIZE)
-BAND_FILL = PatternFill("solid", fgColor="F3F4F6")       # subtle zebra row
+BAND_FILL = PatternFill("solid", fgColor="F3F4F6")
 _THIN = Side(style="thin", color="E5E7EB")
 CELL_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 
-# sensible width bounds for auto-fit
 _MIN_W, _MAX_W = 10, 70
-
 
 def style_header(ws: Worksheet, ncols: int, row: int = 1) -> None:
     """Bold dark header row, left-aligned, frozen."""
@@ -37,7 +34,6 @@ def style_header(ws: Worksheet, ncols: int, row: int = 1) -> None:
         cell.fill = HEADER_FILL
         cell.alignment = Alignment(horizontal="left", vertical="center")
     ws.freeze_panes = ws.cell(row=row + 1, column=1).coordinate
-
 
 def autofit(ws: Worksheet, ncols: int | None = None, sample_rows: int = 200) -> None:
     """Size each column to its widest cell, clamped to [_MIN_W, _MAX_W].
@@ -51,19 +47,13 @@ def autofit(ws: Worksheet, ncols: int | None = None, sample_rows: int = 200) -> 
                 width = max(width, min(len(str(val)) + 2, _MAX_W))
         ws.column_dimensions[get_column_letter(c)].width = width
 
-
-# Above this many body rows, the per-cell banding loop (rows*cols style writes)
-# is too slow and bloats the file; switch to one conditional-formatting zebra rule
-# plus a column-level body font (cost independent of row count). Smaller sheets
-# keep the exact per-cell styling so their appearance is unchanged.
 _BAND_PERCELL_MAX_ROWS = 2000
-
 
 def band_rows(ws: Worksheet, ncols: int, start: int = 2) -> None:
     """Zebra-stripe body rows for readability. Body font applied here too.
 
     For large sheets this uses a single conditional-formatting rule instead of
-    touching every cell — same zebra look, but O(1) in the number of rows."""
+    touching every cell, same zebra look, but O(1) in the number of rows."""
     last_row = ws.max_row
     nrows = last_row - start + 1
     if nrows <= 0:
@@ -76,11 +66,6 @@ def band_rows(ws: Worksheet, ncols: int, start: int = 2) -> None:
                 if fill:
                     cell.fill = fill
         return
-    # Large sheet: one zebra rule over the body range + column-level body font,
-    # instead of ~nrows*ncols per-cell writes. ISODD(ROW()) shades rows 3,5,7…
-    # (header row 1 is excluded by starting at `start`), matching the per-cell
-    # parity above. Header cells keep their explicit style (set earlier), so the
-    # column font does not override them.
     from openpyxl.formatting.rule import FormulaRule
     rng = (f"{get_column_letter(1)}{start}:"
            f"{get_column_letter(ncols)}{last_row}")
@@ -88,7 +73,6 @@ def band_rows(ws: Worksheet, ncols: int, start: int = 2) -> None:
         rng, FormulaRule(formula=["ISODD(ROW())"], fill=BAND_FILL))
     for c in range(1, ncols + 1):
         ws.column_dimensions[get_column_letter(c)].font = BODY_FONT
-
 
 def style_sheet(ws: Worksheet, ncols: int | None = None, *,
                 widths: dict[int, int] | None = None,
@@ -106,23 +90,18 @@ def style_sheet(ws: Worksheet, ncols: int | None = None, *,
     if band:
         band_rows(ws, ncols)
     autofit(ws, ncols)
-    if widths:                       # explicit overrides win over auto-fit
+    if widths:
         for col, w in widths.items():
             ws.column_dimensions[get_column_letter(col)].width = w
     if tab_color:
         ws.sheet_properties.tabColor = tab_color
     return ws
 
-
 def empty_notice(ws: Worksheet, message: str = "No findings for this target.") -> None:
     """Make a data-less sheet read as intentional, not broken."""
     ws.cell(row=2, column=1, value=message).font = Font(
         name=FONT, size=FONT_SIZE, italic=True, color="6B7280")
 
-
-# --- tab categorisation + cover page (shared by every workbook builder) -------
-# Colour each sheet's tab by its role so a book reads at a glance. First keyword
-# match wins; (keywords, label, hex tab colour).
 COVER_NAME = "Contents"
 _TAB_CATEGORIES = [
     (("at a glance", "findings", "severity", "testssl", "nuclei", "takeover",
@@ -140,7 +119,6 @@ _TAB_CATEGORIES = [
       "run notes", "verdict", "orphan"), "Raw / audit", "6B7280"),
 ]
 
-
 def tab_category(title: str) -> tuple[str, str]:
     """(label, hex colour) for a sheet title. The cover + the front summary pages
     are emerald; anything unmatched falls to recon-blue."""
@@ -152,7 +130,6 @@ def tab_category(title: str) -> tuple[str, str]:
             return (label, color)
     return ("Recon / discovery", "2563EB")
 
-
 def apply_tab_colors(wb) -> None:
     """Colour every sheet tab by its category. Never fatal."""
     for ws in wb.worksheets:
@@ -161,12 +138,10 @@ def apply_tab_colors(wb) -> None:
         except Exception:  # noqa: BLE001
             pass
 
-
 def cover_hyperlink(title: str) -> str:
     """An internal HYPERLINK formula to a sheet's A1 (a clickable TOC entry)."""
     safe = str(title).replace('"', "").replace("'", "")
     return f"=HYPERLINK(\"#'{safe}'!A1\",\"{safe}\")"
-
 
 def build_cover_sheet(wb, *, client: str, ran_at: str,
                       title_line: str = "NIGREDO  ·  ENGAGEMENT REPORT",

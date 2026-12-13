@@ -8,7 +8,7 @@ the At a Glance tab silently never got created. reconstruct_summaries_from_disk
 rebuilds that list by scanning the engagement dir, so a rebuilt report gets the
 same tab a fresh run would.
 
-No network, no real tools, no scan data — just the known raw.csv shape.
+No network, no real tools, no scan data, just the known raw.csv shape.
 """
 import csv
 import tempfile
@@ -16,16 +16,13 @@ from pathlib import Path
 
 from prima_materia import funnelweb
 
-
 _HEADER = ["Category", "Detail", "Source URL", "Local Path", "Notes"]
-
 
 def _write_engagement(eng: Path, host: str, rows: list) -> None:
     d = eng / host
     d.mkdir(parents=True)
     with open(d / "raw.csv", "w", newline="") as f:
         csv.writer(f).writerows([_HEADER] + rows)
-
 
 def test_reconstruct_finds_every_crawled_host():
     with tempfile.TemporaryDirectory() as td:
@@ -55,14 +52,11 @@ def test_reconstruct_finds_every_crawled_host():
         assert a.documents == 1
         assert b.retire_high == 1
 
-
 def test_empty_engagement_returns_empty_not_crash():
     with tempfile.TemporaryDirectory() as td:
         assert funnelweb.reconstruct_summaries_from_disk(Path(td)) == []
 
-
 def test_legacy_report_csv_is_found():
-    # older FunnelWeb builds wrote report.csv instead of raw.csv
     with tempfile.TemporaryDirectory() as td:
         eng = Path(td)
         d = eng / "legacy.example.com"
@@ -77,9 +71,7 @@ def test_legacy_report_csv_is_found():
         assert len(summaries) == 1
         assert "x@legacy.example.com" in summaries[0].emails
 
-
 def test_raw_csv_wins_over_report_csv_no_double_ingest():
-    # if a host has BOTH raw.csv and report.csv, ingest once (raw wins)
     with tempfile.TemporaryDirectory() as td:
         eng = Path(td)
         d = eng / "dup.example.com"

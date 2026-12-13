@@ -16,39 +16,26 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-
 class RunMetrics:
     """Collects timing + per-host-per-tool status during a phase-0 run."""
 
-    # canonical tool/step order for the matrix columns
     STEPS = ["nmap", "nmap-ack", "nmap-fin", "nmap-null", "nmap-xmas", "shodan",
              "httpx", "katana", "gau", "nuclei", "nuclei-takeover", "ffuf", "feroxbuster", "nomore403", "testssl", "sns", "sshaudit"]
 
-    # The core phase-0 stages used as the LIVE progress denominator (the always-in-
-    # play tools, in run order). Conditional/stealth steps (nmap-ack/fin/null/xmas,
-    # shodan) are excluded so the progress bar tracks the main pipeline cleanly.
     PROGRESS_STEPS = ["nmap", "httpx", "katana", "gau", "nuclei", "ffuf",
                       "feroxbuster", "nomore403", "testssl", "sns", "sshaudit"]
 
     def __init__(self, outdir=None):
-        # host_form -> {step -> status}, and host_form -> remarks list
         self.matrix: dict[str, dict[str, str]] = {}
         self.remarks: dict[str, list[str]] = {}
-        # step -> seconds
         self.timing: dict[str, float] = {}
-        # step -> count of hosts it failed on
         self.failed_counts: dict[str, int] = {}
-        # hosts from targets.txt that nmap found nothing on
         self.dead_on_arrival: list[str] = []
         self._timers: dict[str, float] = {}
-        # LIVE progress: written to <outdir>/phase0_state.json on each start/stop so
-        # the campaign dashboard can show phase-0 movement (the fuzzers now do real
-        # work; without this the bars sit at 0 until the recon engine starts).
         self.outdir = Path(outdir) if outdir else None
         self._done_steps: list[str] = []
         self._current: str | None = None
 
-    # ---- live progress (phase-0 dashboard) ----
     def _write_progress(self, completed: bool = False) -> None:
         if not self.outdir:
             return
@@ -74,7 +61,6 @@ class RunMetrics:
         self._current = None
         self._write_progress(completed=True)
 
-    # ---- timing ----
     def start(self, step: str):
         self._timers[step] = time.time()
         self._current = step
@@ -88,7 +74,6 @@ class RunMetrics:
             self._done_steps.append(step)
         self._write_progress()
 
-    # ---- status ----
     def set_status(self, host_form: str, step: str, status: str,
                    remark: str = ""):
         self.matrix.setdefault(host_form, {})[step] = status
@@ -114,7 +99,6 @@ class RunMetrics:
             "dead_on_arrival": self.dead_on_arrival,
         }
 
-
 def _fmt_duration(seconds: float) -> str:
     if seconds < 60:
         return f"{seconds:.0f}s"
@@ -124,7 +108,6 @@ def _fmt_duration(seconds: float) -> str:
     h, m = divmod(m, 60)
     return f"{h}h{m:02d}m"
 
-
 def add_metrics_sheet(wb, metrics: "RunMetrics"):
     """Write the Metrics tab: host-by-tool matrix + Remarks, then a timing and
     failure-count summary below it."""
@@ -133,9 +116,9 @@ def add_metrics_sheet(wb, metrics: "RunMetrics"):
     HEADER_FONT = Font(name="Roboto", size=11, bold=True, color="FFFFFF")
     HEADER_FILL = PatternFill("solid", fgColor="374151")
     BODY = Font(name="Roboto", size=11)
-    OK_FILL = PatternFill("solid", fgColor="D1FAE5")     # green-ish
-    ERR_FILL = PatternFill("solid", fgColor="FEE2E2")    # red-ish
-    SKIP_FILL = PatternFill("solid", fgColor="F3F4F6")   # grey
+    OK_FILL = PatternFill("solid", fgColor="D1FAE5")
+    ERR_FILL = PatternFill("solid", fgColor="FEE2E2")
+    SKIP_FILL = PatternFill("solid", fgColor="F3F4F6")
 
     ws = wb.create_sheet("Metrics")
     steps = RunMetrics.STEPS
@@ -155,7 +138,7 @@ def add_metrics_sheet(wb, metrics: "RunMetrics"):
         ws.cell(row=r, column=1, value=host).font = BODY
         for i, step in enumerate(steps, start=2):
             status = matrix[host].get(step, "")
-            cell = ws.cell(row=r, column=i, value=status or "—")
+            cell = ws.cell(row=r, column=i, value=status or ", ")
             cell.font = BODY
             if status in ("ok", "found", "scanned"):
                 cell.fill = OK_FILL
@@ -167,7 +150,6 @@ def add_metrics_sheet(wb, metrics: "RunMetrics"):
         rc.font = BODY
         r += 1
 
-    # widths
     ws.column_dimensions["A"].width = 34
     from openpyxl.utils import get_column_letter
     for i in range(2, len(steps) + 2):
@@ -175,7 +157,6 @@ def add_metrics_sheet(wb, metrics: "RunMetrics"):
     ws.column_dimensions[get_column_letter(len(steps) + 2)].width = 50
     ws.freeze_panes = "B2"
 
-    # --- summary block below the matrix ---
     r += 2
     ws.cell(row=r, column=1, value="STEP SUMMARY").font = HEADER_FONT
     ws.cell(row=r, column=1).fill = HEADER_FILL
@@ -188,12 +169,11 @@ def add_metrics_sheet(wb, metrics: "RunMetrics"):
         ws.cell(row=r, column=1, value=step).font = BODY
         dur = d["timing"].get(step)
         ws.cell(row=r, column=2,
-                value=_fmt_duration(dur) if dur is not None else "—").font = BODY
+                value=_fmt_duration(dur) if dur is not None else ", ").font = BODY
         ws.cell(row=r, column=3,
                 value=d["failed_counts"].get(step, 0)).font = BODY
         r += 1
 
-    # dead-on-arrival summary
     r += 1
     doa = d["dead_on_arrival"]
     ws.cell(row=r, column=1,

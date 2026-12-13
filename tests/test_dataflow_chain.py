@@ -27,7 +27,6 @@ import prima_materia.runmode as RM
 import prima_materia.wordlist_select as WS
 import prima_materia.resources as RES
 
-
 def _install_mocks():
     """Patch the execution layer so real tool entry logic runs offline."""
     RM.is_unattended = lambda: True
@@ -41,7 +40,6 @@ def _install_mocks():
     F.shutil.which = shutil.which
     NM.shutil.which = shutil.which
 
-    # ffuf liveness gate: report every host live (no network in the sandbox)
     F._resolve_live_url = lambda base: base
 
     wl = Path(tempfile.mkdtemp()) / "raft.txt"
@@ -120,13 +118,11 @@ def _install_mocks():
     F.subprocess.run = fake_run
     NM.subprocess.run = fake_run
 
-
 def _count(fp):
     try:
         return len([l for l in Path(fp).read_text().splitlines() if l.strip()])
     except Exception:
         return 0
-
 
 def test_web_tools_chain_reaches_all_stages_in_order():
     _install_mocks()
@@ -142,17 +138,14 @@ def test_web_tools_chain_reaches_all_stages_in_order():
     cmdlog.write_text("")
     tc = T.ToolConfig()
 
-    # 1. nuclei (full) over urls.txt
     assert _count(urls) == 3
     T.run_nuclei(tc, urls, outdir, cmdlog, assume_yes=True, dry_run=False,
                  takeover_only=False, out_prefix="nuclei")
 
-    # 2. ffuf over urls.txt -> ffuf_*.json + ffuf_hits.txt
     ffuf_hits = F.run_ffuf(tc, urls, outdir, cmdlog, assume_yes=True, dry_run=False)
     assert sorted(outdir.glob("ffuf_*.json")), "ffuf wrote no JSON"
     assert ffuf_hits and Path(ffuf_hits).exists(), "ffuf produced no hits file"
 
-    # 3. feroxbuster consumes roots + ffuf hits
     roots = [u.strip() for u in urls.read_text().splitlines() if u.strip()]
     dirs = [u.strip() for u in Path(ffuf_hits).read_text().splitlines() if u.strip()]
     merged, seen = [], set()
@@ -166,19 +159,15 @@ def test_web_tools_chain_reaches_all_stages_in_order():
     T.run_feroxbuster(tc, ferox_input, outdir, cmdlog, assume_yes=True, dry_run=False)
     assert sorted(outdir.glob("feroxbuster_*.json")), "feroxbuster wrote no JSON"
 
-    # 4. nomore403 collects 403s from ffuf + feroxbuster + 403.txt
     found = NM.collect_403_urls(outdir, extra_403_file=str(forb))
     assert len(found) >= 3, f"nomore403 found too few 403s: {found}"
 
-    # 5. testssl over tls endpoints
     assert _count(tls) == 2
     T.run_testssl(tc, tls, outdir, cmdlog, assume_yes=True, dry_run=False)
 
-    # 6. sns over urls
     sns_urls = [u for u in urls.read_text().splitlines() if u.strip()]
     assert len(sns_urls) == 3
     T.run_sns(tc, sns_urls, outdir, cmdlog, assume_yes=True, dry_run=False)
-
 
 def test_workbook_ingest_and_dedup():
     """ffuf/feroxbuster JSON -> workbook rows, with exact-duplicate collapse,
@@ -190,7 +179,7 @@ def test_workbook_ingest_and_dedup():
         {"url": "https://10.0.0.1/login", "status": 200},
     ]}))
     (outdir / "ffuf_10.0.0.1_443_dirs2.json").write_text(json.dumps({"results": [
-        {"url": "https://10.0.0.1/admin", "status": 403},   # exact dup
+        {"url": "https://10.0.0.1/admin", "status": 403},
         {"url": "https://10.0.0.1/uploads", "status": 301},
     ]}))
     (outdir / "feroxbuster_10.0.0.1_443_words.json").write_text(
@@ -199,7 +188,7 @@ def test_workbook_ingest_and_dedup():
         + json.dumps({"type": "response", "status": 200,
                       "url": "https://10.0.0.1/home"}) + "\n"
         + json.dumps({"type": "response", "status": 403,
-                      "url": "https://10.0.0.1/secret"}) + "\n")  # dup
+                      "url": "https://10.0.0.1/secret"}) + "\n")
     (outdir / "nuclei.jsonl").write_text("\n".join(json.dumps(
         {"template-id": f"t{i}", "info": {"severity": sev},
          "matched-at": "https://10.0.0.1:443/x"})
@@ -220,7 +209,6 @@ def test_workbook_ingest_and_dedup():
     key = ("10.0.0.1", 443)
     assert tally.get(key, {}).get("medium") == 2
     assert tally.get(key, {}).get("critical") == 1
-
 
 if __name__ == "__main__":
     test_web_tools_chain_reaches_all_stages_in_order()

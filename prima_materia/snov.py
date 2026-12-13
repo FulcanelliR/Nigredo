@@ -29,10 +29,8 @@ API = "https://api.snov.io"
 AUTH_URL = f"{API}/v1/oauth/access_token"
 START_URL = f"{API}/v2/domain-search/start"
 RESULT_URL = f"{API}/v2/domain-search/result/{{task_hash}}"
-# free (0-credit) endpoint: how many domain emails Snov has, for cost estimation
 EMAIL_COUNT_URL = f"{API}/v1/get-domain-emails-count"
-EMAILS_PER_PAGE = 50   # snov bills 1 credit per page of up to 50 domain emails
-
+EMAILS_PER_PAGE = 50
 
 def get_free_email_count(domain: str, token: str, timeout: int = 30):
     """FREE (0-credit) endpoint: number of domain emails Snov has. Returns an int,
@@ -50,16 +48,13 @@ def get_free_email_count(domain: str, token: str, timeout: int = 30):
     except (requests.RequestException, ValueError, TypeError):
         return None
 
-
 def estimate_all_emails_credits(email_count: int) -> int:
     """1 credit per page of up to 50 domain emails (snov's 'all emails' model)."""
     import math
     return math.ceil(email_count / EMAILS_PER_PAGE) if email_count > 0 else 0
 
-
 class SnovError(RuntimeError):
     pass
-
 
 def get_access_token(client_id: str, client_secret: str, timeout: int = 30) -> str:
     resp = requests.post(AUTH_URL, data={
@@ -73,10 +68,8 @@ def get_access_token(client_id: str, client_secret: str, timeout: int = 30) -> s
         raise SnovError("no access_token in auth response")
     return tok
 
-
 def _auth_headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
 
 def start_domain_search(token: str, domain: str, timeout: int = 30) -> str:
     """Kick off the async domain search; return the task_hash."""
@@ -89,7 +82,6 @@ def start_domain_search(token: str, domain: str, timeout: int = 30) -> str:
         raise SnovError(f"no task_hash in start response: {body}")
     return task_hash
 
-
 def get_result(token: str, task_hash: str, timeout: int = 30,
                poll_interval: float = 2.0, max_polls: int = 30) -> dict:
     """Poll the result endpoint until data is ready; return the parsed body.
@@ -99,12 +91,10 @@ def get_result(token: str, task_hash: str, timeout: int = 30,
         resp = requests.get(url, headers=_auth_headers(token), timeout=timeout)
         resp.raise_for_status()
         body = resp.json()
-        # When still processing, the data/links may be absent; keep polling.
         if body.get("data") or (body.get("links") or {}).get("domain_emails"):
             return body
         time.sleep(poll_interval)
     return {}
-
 
 def _emails_from_payload(payload) -> list[str]:
     """Pull email strings out of a Snov payload that may nest them under
@@ -113,16 +103,10 @@ def _emails_from_payload(payload) -> list[str]:
 
     def walk(obj):
         if isinstance(obj, dict):
-            # direct email STRING fields: the generic walk below ignores bare
-            # string values, so a `{"email": "a@x"}` must be caught here.
             for key in ("email", "emails", "value"):
                 v = obj.get(key)
                 if isinstance(v, str) and "@" in v:
                     found.append(v)
-                # A LIST under these keys is deliberately NOT walked here — the
-                # generic obj.values() loop below already walks every dict/list
-                # value. Re-walking it here double-counted every email, inflating
-                # the snov credit estimate (pages = ceil(len(raw_emails)/50)) ~2x.
             for v in obj.values():
                 if isinstance(v, (dict, list)):
                     walk(v)
@@ -134,7 +118,6 @@ def _emails_from_payload(payload) -> list[str]:
 
     walk(payload)
     return found
-
 
 def fetch_domain_emails(token: str, domain_emails_url: str, timeout: int = 30,
                         max_pages: int = 50, poll_interval: float = 1.0) -> list[str]:
@@ -151,7 +134,6 @@ def fetch_domain_emails(token: str, domain_emails_url: str, timeout: int = 30,
         if not page_emails:
             break
         emails.extend(page_emails)
-        # stop if there's no next page indicated
         meta = body.get("meta") or {}
         last_page = meta.get("last_page") or meta.get("total_pages")
         if last_page and page >= int(last_page):
@@ -159,7 +141,6 @@ def fetch_domain_emails(token: str, domain_emails_url: str, timeout: int = 30,
         page += 1
         time.sleep(poll_interval)
     return emails
-
 
 def filter_on_domain(emails, domain: str) -> tuple[list[str], list[str]]:
     """Lowercase, then split into (on_domain, off_domain) unique sorted lists.
@@ -175,7 +156,6 @@ def filter_on_domain(emails, domain: str) -> tuple[list[str], list[str]]:
         else:
             off_set.add(e)
     return (sorted(on_set), sorted(off_set))
-
 
 def process(domain: str, outdir, command_log,
             client_id: str = "", client_secret: str = "",
@@ -193,23 +173,20 @@ def process(domain: str, outdir, command_log,
         print(f"[dry-run] snov.io domain-search for {domain}")
         return None
     if not client_id or not client_secret:
-        print("[snov] missing credentials (SNOV_CLIENT_ID / SNOV_CLIENT_SECRET) — skipping")
+        print("[snov] missing credentials (SNOV_CLIENT_ID / SNOV_CLIENT_SECRET), skipping")
         return None
 
     try:
         token = get_access_token(client_id, client_secret)
 
-        # FREE (0-credit) cost estimate first, so we know+report the cost before
-        # spending anything. All-emails mode: 1 credit per 50-email page.
         est_count = get_free_email_count(domain, token)
         est_credits = estimate_all_emails_credits(est_count) if est_count else 0
         if est_count is not None:
             print(f"[snov] {domain}: ~{est_count} emails available, "
                   f"est. ~{est_credits} credit(s) (all-emails mode)")
-            # optional cap check BEFORE spending (only if user set one)
             if ledger is not None and ledger.would_exceed("snov", est_credits):
                 print(f"[snov] estimated {est_credits} credits would exceed the "
-                      f"snov cap — skipping snov for {domain}")
+                      f"snov cap, skipping snov for {domain}")
                 return None
 
         task_hash = start_domain_search(token, domain)
@@ -220,29 +197,25 @@ def process(domain: str, outdir, command_log,
         if domain_emails_url:
             raw_emails = fetch_domain_emails(token, domain_emails_url)
         else:
-            # fall back to any emails embedded directly in the result payload
             raw_emails = _emails_from_payload(result.get("data", result))
     except requests.HTTPError as e:
         status = getattr(e.response, "status_code", None)
         if status in (401, 403):
-            print(f"[snov] API returned {status} (auth/credits/plan) — skipping "
+            print(f"[snov] API returned {status} (auth/credits/plan), skipping "
                   f"snov for {domain}. Check the Snov key, remaining API limits, "
                   f"and that domain-search is enabled on your plan.")
         elif status == 429:
-            print(f"[snov] rate-limited (429) — skipping snov for {domain}")
+            print(f"[snov] rate-limited (429), skipping snov for {domain}")
         else:
-            print(f"[snov] API error ({status or 'network'}) — skipping snov for "
+            print(f"[snov] API error ({status or 'network'}), skipping snov for "
                   f"{domain}: {e}")
         return None
     except (requests.RequestException, ValueError, KeyError) as e:
-        # network failure, bad JSON, unexpected payload shape — skip, don't crash
-        print(f"[snov] failed for {domain} ({type(e).__name__}) — skipping: {e}")
+        print(f"[snov] failed for {domain} ({type(e).__name__}), skipping: {e}")
         return None
 
     on_domain, off_domain = filter_on_domain(raw_emails, domain)
 
-    # record credit spend: 1 credit per 50-email page actually retrieved.
-    # (estimated — snov's API doesn't return an exact per-call credit figure.)
     if ledger is not None:
         import math
         pages = math.ceil(len(raw_emails) / EMAILS_PER_PAGE) if raw_emails else 0

@@ -1,12 +1,12 @@
-NIGREDO — WHERE EVERYTHING COMES FROM
+NIGREDO, WHERE EVERYTHING COMES FROM
 =====================================
 
 This tool is deliberately transparent about what it pulls in. Nothing here is
-obscure or hidden — it's standard, widely-used, auditable Python packages plus
+obscure or hidden, it's standard, widely-used, auditable Python packages plus
 Python's own built-in library.
 
 --------------------------------------------------------------------
-1. PYTHON STANDARD LIBRARY (ships WITH Python — nothing to install)
+1. PYTHON STANDARD LIBRARY (ships WITH Python, nothing to install)
 --------------------------------------------------------------------
 46 modules, all part of Python itself:
 
@@ -17,7 +17,7 @@ Python's own built-in library.
   tempfile, termios, threading, time, traceback, tty, types, unicodedata,
   unittest, urllib, zipfile
 
-The bulk of the tool runs on these — no third-party code involved.
+The bulk of the tool runs on these, no third-party code involved.
 
 --------------------------------------------------------------------
 2. THIRD-PARTY PACKAGES (installed via: pip install -r requirements.txt)
@@ -45,7 +45,7 @@ All from PyPI, all mainstream. Import name -> install name where they differ:
   wordsegment ......... split concatenated words (subdomain/wordlist work)
 
 --------------------------------------------------------------------
-3. LOCAL MODULES (part of Nigredo — NOT installed, they ship in the package)
+3. LOCAL MODULES (part of Nigredo, NOT installed, they ship in the package)
 --------------------------------------------------------------------
 These import like packages but are Nigredo's own source files:
 
@@ -57,5 +57,5 @@ NOTE ON EXTERNAL TOOLS
 --------------------------------------------------------------------
 Nigredo also shells out to external security tools (nmap, subfinder, httpx,
 ffuf, nuclei, feroxbuster, retire.js, jsluice, semgrep, etc.). Those are NOT
-Python packages — see setup.sh for how they're installed/checked. This file
+Python packages, see setup.sh for how they're installed/checked. This file
 covers only the Python side.

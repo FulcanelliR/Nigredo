@@ -1,10 +1,10 @@
-"""FQDN<->IP confirmed-scope resolver — the "expanded scope" builder.
+"""FQDN<->IP confirmed-scope resolver, the "expanded scope" builder.
 
 PURPOSE
   targets.txt is the immutable authorization boundary. But a target given as an IP
   often has a real FQDN (and vice-versa), and IP vs FQDN can serve DIFFERENT
   content (host-header/vhost routing, CNAME vs A load order). So we want to scan
-  both — BUT only when we're confident the FQDN truly maps to that in-scope IP.
+  both, BUT only when we're confident the FQDN truly maps to that in-scope IP.
 
 CONFIRMATION RULE
   Sources: 1. dnsx (subfinder -> shuffledns -> dnsx A-record confirmation)
@@ -22,7 +22,7 @@ PROMOTION TIERS (safeguards-first)
     Part 2 client-side harvest).
   - CONFIRMED one-to-many (an IP with multiple confirmed FQDNs, or vice-versa):
     the extra FQDNs go to PART 2 ONLY (FunnelWeb / JS+PHP parsers / retire.js /
-    login-detect — the content-harvest tools). The IP still scans as-is in Part 1.
+    login-detect, the content-harvest tools). The IP still scans as-is in Part 1.
     Rationale: multi-FQDN means we've lost 1:1 identity certainty, so we don't
     unleash the full active battery, but the light content-harvest is safe+useful
     (catches vhost-routed panels).
@@ -30,13 +30,13 @@ PROMOTION TIERS (safeguards-first)
     in the report tab for the analyst to review and promote by hand if warranted.
 
   Cloud-generic PTR names (ec2-...compute.amazonaws.com) usually only get 1 vote
-  from reverse dig (not dnsx), so they land UNCONFIRMED — recorded, low priority,
+  from reverse dig (not dnsx), so they land UNCONFIRMED, recorded, low priority,
   not auto-promoted. (The operator can still scan them manually.) NOTE: the
   is_cloud_generic de-prioritization is defined but not yet wired into tiering.
 
 OUTPUT
   Writes fqdn_pairs.json (the full derivation: every candidate pair, which sources
-  voted, the tier) so the report tab can show exactly how resolution flowed —
+  voted, the tier) so the report tab can show exactly how resolution flowed , 
   auditable end to end. targets.txt is NEVER modified.
 
 SAFEGUARDS-FIRST
@@ -52,13 +52,12 @@ import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-
 @dataclass
 class PairVote:
     """One (ip, fqdn) candidate and which sources confirmed it."""
     ip: str
     fqdn: str
-    sources: list[str] = field(default_factory=list)   # subset of dnsx/nessus/dig
+    sources: list[str] = field(default_factory=list)
 
     @property
     def votes(self) -> int:
@@ -66,18 +65,13 @@ class PairVote:
 
     @property
     def confirmed(self) -> bool:
-        # CONFIDENCE MODEL: the subfinder->shuffledns->dnsx sequence does heavy
-        # validation (passive discovery + mass resolution + active A-record
-        # confirmation), so a dnsx-resolved pair is AUTHORITATIVE on its own.
-        # dig/nessus are gap-catchers: they let a pair dnsx MISSED get confirmed
-        # if two of them agree. So: confirmed if dnsx resolved it, OR >=2 sources.
         s = set(self.sources)
         return "dnsx" in s or len(s) >= 2
 
     @property
     def is_cloud_generic(self) -> bool:
         """Cloud-provider backend PTR names (ec2-…compute.amazonaws.com, etc.).
-        These are the backend resolution target, not the client's front door —
+        These are the backend resolution target, not the client's front door , 
         ranked lowest and never picked over a real FQDN."""
         f = self.fqdn.lower()
         markers = ("compute.amazonaws.com", "amazonaws.com", "cloudapp.azure.com",
@@ -85,12 +79,11 @@ class PairVote:
                    "googleusercontent.com", "compute.internal", "ec2.internal")
         return any(m in f for m in markers)
 
-
 @dataclass
 class ResolveResult:
-    confirmed_1to1: list[PairVote] = field(default_factory=list)   # full promote
-    confirmed_multi: list[PairVote] = field(default_factory=list)  # part-2 only
-    unconfirmed: list[PairVote] = field(default_factory=list)      # report only
+    confirmed_1to1: list[PairVote] = field(default_factory=list)
+    confirmed_multi: list[PairVote] = field(default_factory=list)
+    unconfirmed: list[PairVote] = field(default_factory=list)
 
     def part1_fqdns(self) -> list[str]:
         """FQDNs that earn FULL active scanning (1:1 confirmed only)."""
@@ -100,14 +93,11 @@ class ResolveResult:
         """FQDNs for client-side harvest (1:1 + multi, all confirmed)."""
         return sorted({p.fqdn for p in self.confirmed_1to1 + self.confirmed_multi})
 
-
 def _norm_fqdn(s: str) -> str:
     return (s or "").strip().lower().rstrip(".")
 
-
 def _norm_ip(s: str) -> str:
     return (s or "").strip()
-
 
 def gather_dnsx_pairs(outdir: Path) -> dict[tuple[str, str], set[str]]:
     """From subdomains_*.clean.csv (subdomain,type,value): FQDN--A-->IP pairs.
@@ -129,7 +119,6 @@ def gather_dnsx_pairs(outdir: Path) -> dict[tuple[str, str], set[str]]:
             continue
     return pairs
 
-
 def gather_nessus_pairs(nessus_hosts: dict) -> dict[tuple[str, str], set[str]]:
     """From a parsed nessus {ip: {hostnames:[...]}} dict: IP<->FQDN pairs.
     Returns {(ip, fqdn): {"nessus"}}."""
@@ -142,18 +131,16 @@ def gather_nessus_pairs(nessus_hosts: dict) -> dict[tuple[str, str], set[str]]:
                 pairs.setdefault((ip, fqdn), set()).add("nessus")
     return pairs
 
-
 def gather_dig_pairs(candidate_fqdns, candidate_ips, dig_forward, dig_reverse
                      ) -> dict[tuple[str, str], set[str]]:
     """Confirm candidate pairs with dig, in BOTH directions:
       - forward: dig +short A <fqdn> -> IPs   (dig_forward(fqdn) -> [ip,...])
       - reverse: dig -x <ip>         -> FQDNs (dig_reverse(ip)  -> [fqdn,...])
     Only confirms pairs already proposed by another source (we don't invent new
-    FQDNs from reverse DNS here — that would be a scope expansion; reverse names
+    FQDNs from reverse DNS here, that would be a scope expansion; reverse names
     are gathered separately as low-priority candidates). Returns {(ip,fqdn):{"dig"}}.
     """
     pairs: dict[tuple[str, str], set[str]] = {}
-    # forward-confirm each candidate FQDN
     for fqdn in candidate_fqdns:
         fqdn = _norm_fqdn(fqdn)
         try:
@@ -161,19 +148,17 @@ def gather_dig_pairs(candidate_fqdns, candidate_ips, dig_forward, dig_reverse
                 pairs.setdefault((_norm_ip(ip), fqdn), set()).add("dig")
         except Exception:  # noqa: BLE001 (dig failure = no vote, never fatal)
             continue
-    # reverse-confirm each candidate IP against candidate FQDNs
     cand_fqdn_set = {_norm_fqdn(f) for f in candidate_fqdns}
     for ip in candidate_ips:
         ip = _norm_ip(ip)
         try:
             for fqdn in dig_reverse(ip) or []:
                 fqdn = _norm_fqdn(fqdn)
-                if fqdn in cand_fqdn_set:      # only confirm KNOWN candidates
+                if fqdn in cand_fqdn_set:
                     pairs.setdefault((ip, fqdn), set()).add("dig")
         except Exception:  # noqa: BLE001
             continue
     return pairs
-
 
 def _merge(*pair_maps) -> dict[tuple[str, str], set[str]]:
     merged: dict[tuple[str, str], set[str]] = {}
@@ -182,19 +167,16 @@ def _merge(*pair_maps) -> dict[tuple[str, str], set[str]]:
             merged.setdefault(key, set()).update(srcs)
     return merged
 
-
 def resolve_pairs(dnsx_pairs, nessus_pairs, dig_forward, dig_reverse
                   ) -> ResolveResult:
     """Combine sources, apply dig confirmation, then the 2-of-3 rule and tiering.
 
     dig_forward / dig_reverse are callables so this stays testable without a real
     dig binary. Pass no-op lambdas to skip dig (then only dnsx+nessus vote)."""
-    # candidate universe from the two data sources
     base = _merge(dnsx_pairs, nessus_pairs)
     cand_fqdns = {f for (_ip, f) in base}
     cand_ips = {ip for (ip, _f) in base}
 
-    # dig as the third voter (confirming existing candidates only)
     dig_pairs = gather_dig_pairs(cand_fqdns, cand_ips, dig_forward, dig_reverse)
 
     allp = _merge(base, dig_pairs)
@@ -204,7 +186,6 @@ def resolve_pairs(dnsx_pairs, nessus_pairs, dig_forward, dig_reverse
     confirmed = [v for v in votes if v.confirmed]
     unconfirmed = [v for v in votes if not v.confirmed]
 
-    # tier the confirmed pairs by 1:1 vs one-to-many
     by_ip: dict[str, list[PairVote]] = {}
     by_fqdn: dict[str, list[PairVote]] = {}
     for v in confirmed:
@@ -213,8 +194,6 @@ def resolve_pairs(dnsx_pairs, nessus_pairs, dig_forward, dig_reverse
 
     one_to_one, multi = [], []
     for v in confirmed:
-        # 1:1 means this IP has exactly one confirmed FQDN AND that FQDN has
-        # exactly one confirmed IP. Any one-to-many on either side -> multi.
         if len(by_ip[v.ip]) == 1 and len(by_fqdn[v.fqdn]) == 1:
             one_to_one.append(v)
         else:
@@ -224,7 +203,6 @@ def resolve_pairs(dnsx_pairs, nessus_pairs, dig_forward, dig_reverse
                          confirmed_multi=sorted(multi, key=lambda p: (p.ip, p.fqdn)),
                          unconfirmed=sorted(unconfirmed, key=lambda p: (p.ip, p.fqdn)))
 
-
 def write_pairs_json(result: ResolveResult, outdir: Path) -> Path:
     """Persist the full derivation for the report tab + audit trail."""
     out = Path(outdir) / "fqdn_pairs.json"
@@ -233,8 +211,8 @@ def write_pairs_json(result: ResolveResult, outdir: Path) -> Path:
         "confirmed_multi": [asdict(p) for p in result.confirmed_multi],
         "unconfirmed": [asdict(p) for p in result.unconfirmed],
         "summary": {
-            "part1_fqdns": result.part1_fqdns(),   # full scan
-            "part2_fqdns": result.part2_fqdns(),   # client-side harvest
+            "part1_fqdns": result.part1_fqdns(),
+            "part2_fqdns": result.part2_fqdns(),
         },
     }
     out.write_text(json.dumps(payload, indent=2))

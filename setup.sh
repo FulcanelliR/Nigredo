@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# nigredo setup — creates a uv virtualenv, installs the Python deps, and
+# nigredo setup, creates a uv virtualenv, installs the Python deps, and
 # interactively offers to install any missing external tools (Kali commands).
 #
 # Usage:
@@ -12,7 +12,7 @@
 # offered one at a time with their known Kali install command.
 #
 set -u
-VENV_NAME="nigredo-venv"          # NOT 'nigredo' — avoids the folder/venv name collision
+VENV_NAME="nigredo-venv"          # NOT 'nigredo', avoids the folder/venv name collision
 AUTO_YES=0
 CHECK_ONLY=0
 for arg in "$@"; do
@@ -24,8 +24,8 @@ for arg in "$@"; do
 done
 
 say()  { printf "\033[1;36m[setup]\033[0m %s\n" "$*"; }
-ok()   { printf "  \033[1;32m✓\033[0m %s\n" "$*"; }
-miss() { printf "  \033[1;31m✗\033[0m %s\n" "$*"; }
+ok()   { printf "  \033[1;32m\033[0m %s\n" "$*"; }
+miss() { printf "  \033[1;31m\033[0m %s\n" "$*"; }
 warn() { printf "  \033[1;33m!\033[0m %s\n" "$*"; }
 
 # ask "question" -> returns 0 for yes, 1 for no. Honors --yes / --check-only.
@@ -57,7 +57,7 @@ fi
 ok "venv '$VENV_NAME' ready and Python deps installed"
 
 # ---------------------------------------------------------------------------
-# Verify the CRITICAL Python deps actually IMPORT in the venv — not just that the
+# Verify the CRITICAL Python deps actually IMPORT in the venv, not just that the
 # bulk `pip install` returned 0. aiohttp/aiofiles have C-extension builds that can
 # install a broken/incompatible wheel (or fail to compile) while the overall
 # install still exits 0, which then crashes FunnelWeb at runtime with an obscure
@@ -75,7 +75,7 @@ for mod in aiohttp aiofiles patchright dns; do
     if "${_PYCHECK[@]}" "import $mod" >/dev/null 2>&1; then
         ok "  import $mod"
     else
-        miss "  import $mod FAILED — needed by nigredo (aiohttp/aiofiles/patchright = \
+        miss "  import $mod FAILED, needed by nigredo (aiohttp/aiofiles/patchright = \
 FunnelWeb; dns = DKIM). Reinstall: uv pip install --force-reinstall \
 $( [ "$mod" = dns ] && echo dnspython || echo "$mod" )  (build errors: \
 sudo apt install -y python3-dev gcc libffi-dev)"
@@ -83,12 +83,12 @@ sudo apt install -y python3-dev gcc libffi-dev)"
     fi
 done
 if [ "$_DEP_FAIL" -eq 1 ]; then
-    warn "One or more critical deps failed to import — FunnelWeb will not run until fixed."
+    warn "One or more critical deps failed to import, FunnelWeb will not run until fixed."
 fi
 
 # ---------------------------------------------------------------------------
-# IMPORTANT — HOW TO LAUNCH
-# Use the ./nigredo.sh wrapper. nigredo runs as your NORMAL USER (no sudo) —
+# IMPORTANT, HOW TO LAUNCH
+# Use the ./nigredo.sh wrapper. nigredo runs as your NORMAL USER (no sudo) , 
 # nmap's cap_net_raw capability (granted below) covers raw scans, and the
 # wrapper routes THROUGH uv so the venv interpreter + deps are always used:
 #
@@ -98,7 +98,7 @@ fi
 #
 # Under the hood the wrapper runs, e.g.:
 #     uv run python run.py engagement-init
-# so deps + runtime share one environment — no more "installed but not
+# so deps + runtime share one environment, no more "installed but not
 # detected". `tools` installs via `uv pip install` into this same venv.
 #
 # Running as the user (not root) means nothing can be escalated to root, your
@@ -106,28 +106,28 @@ fi
 # owned by you. You CAN still run under sudo if you want (capability moot then).
 # ---------------------------------------------------------------------------
 
-say "Installing Patchright browser (undetected Chromium — used by FunnelWeb AND ffuf's browser liveness gate)…"
+say "Installing Patchright browser (undetected Chromium, used by FunnelWeb AND ffuf's browser liveness gate)…"
 if python -c "import patchright" 2>/dev/null; then
     patchright install chromium >/dev/null 2>&1 && ok "patchright chromium installed (default browser)" \
-        || warn "patchright install chromium failed — FunnelWeb crawler + ffuf browser gate may not work"
+        || warn "patchright install chromium failed, FunnelWeb crawler + ffuf browser gate may not work"
     patchright install chrome >/dev/null 2>&1 && ok "patchright chrome installed (for FunnelWeb --stealth)" \
-        || warn "patchright chrome failed — for --stealth run: patchright install chrome"
+        || warn "patchright chrome failed, for --stealth run: patchright install chrome"
     # Browser SYSTEM libraries (Debian/Kali need these to LAUNCH the fallback build).
     # The 'BEWARE: OS not officially supported ... ubuntu24.04 fallback' warning during
     # the downloads above is EXPECTED on Debian-family and safe to ignore.
     _pr="$(command -v patchright)"
     if [ -n "$_pr" ]; then
         sudo "$_pr" install-deps chromium >/dev/null 2>&1 && ok "browser system deps installed" \
-            || warn "install-deps failed — if the browser won't launch: sudo $_pr install-deps chromium"
+            || warn "install-deps failed, if the browser won't launch: sudo $_pr install-deps chromium"
         # xvfb: lets FunnelWeb --stealth run the headed browser in an INVISIBLE display
         # (no window / no input grab). pyvirtualdisplay (the wrapper) is a pip dep.
         if command -v apt-get >/dev/null 2>&1; then
             sudo apt-get install -y xvfb >/dev/null 2>&1 && ok "xvfb installed (invisible --stealth display)" \
-                || warn "xvfb install failed — --stealth shows a window (or: sudo apt install xvfb)"
+                || warn "xvfb install failed, --stealth shows a window (or: sudo apt install xvfb)"
         fi
     fi
 else
-    warn "patchright python package missing — pip install patchright (FunnelWeb + ffuf need it)"
+    warn "patchright python package missing, pip install patchright (FunnelWeb + ffuf need it)"
 fi
 
 # ------------------------------------------------------ 2. external tool check
@@ -152,7 +152,7 @@ TOOLS=(
     "dig|dig|sudo apt install -y dnsutils"
     "git|git|sudo apt install -y git"
     "ssh-audit|ssh-audit|sudo apt install -y ssh-audit"
-    # FunnelWeb analyzers (bundled with nigredo) — retire needs sudo for the -g install
+    # FunnelWeb analyzers (bundled with nigredo), retire needs sudo for the -g install
     "retire|retire|sudo npm install -g retire"
     "semgrep|semgrep|uv pip install semgrep"
     # jsbeautifier: pure pip lib (also pinned in requirements.txt). It imports as
@@ -164,7 +164,7 @@ TOOLS=(
     "exiftool|exiftool|sudo apt install -y libimage-exiftool-perl"
 )
 
-# SecLists is a WORDLIST directory, not a binary — ffuf/feroxbuster need it or they
+# SecLists is a WORDLIST directory, not a binary, ffuf/feroxbuster need it or they
 # SILENTLY SKIP (no output, empty workbook). Check the common install locations.
 say "Wordlists:"
 _SECLISTS_FOUND=""
@@ -175,7 +175,7 @@ done
 if [ -n "$_SECLISTS_FOUND" ]; then
     ok "SecLists ($_SECLISTS_FOUND)"
 else
-    miss "SecLists NOT found — ffuf & feroxbuster will skip without it.  →  \
+    miss "SecLists NOT found, ffuf & feroxbuster will skip without it.  →  \
 sudo apt install -y seclists   (or: git clone https://github.com/danielmiessler/SecLists \
 /usr/share/seclists)"
 fi
@@ -183,7 +183,7 @@ fi
 # ---- Assetnote wordlists (OPTIONAL, opt-in heavier second pass) -------------
 # Assetnote lists are date-stamped (regenerated monthly, no "latest" alias) and
 # LARGE (per-stack lists are multi-MB; httparchive_directories_1m is ~20MB), so
-# they are NOT nigredo's default targeted list — the lean, curated SecLists stack
+# they are NOT nigredo's default targeted list, the lean, curated SecLists stack
 # lists stay the default. These are an opt-in second pass you point ffuf/
 # feroxbuster at via the "custom wordlist" path. License: Apache-2.0.
 # Source: https://wordlists.assetnote.io/ (CDN: https://wordlists-cdn.assetnote.io/data/)
@@ -234,7 +234,7 @@ PY
             ok "Assetnote: $_an list(s) in $AN_DIR (use as ffuf/feroxbuster 'custom wordlist')"
         fi
     else
-        warn "python3 not found — skipping Assetnote auto-fetch"
+        warn "python3 not found, skipping Assetnote auto-fetch"
     fi
 fi
 
@@ -252,7 +252,7 @@ for entry in "${TOOLS[@]}"; do
     #     pip LIBRARIES like jsbeautifier/patchright that have no CLI on PATH), else
     #   - fall back to locating the CLI binary in the project venv.
     # NOTE: use `uv run --project .` (the PROJECT env, where `uv pip install` put
-    # it) — NOT `--no-project`, which resolves a different environment and is what
+    # it), NOT `--no-project`, which resolves a different environment and is what
     # caused the false "installed but still reported missing" warnings.
     if [[ "$method" == uv\ pip\ install* ]]; then
         if [ -n "$import_mod" ]; then
@@ -268,20 +268,20 @@ for entry in "${TOOLS[@]}"; do
     miss "$name  →  $method"
     # warn once if a go install is needed but Go is absent
     if [[ "$method" == go\ install* ]] && ! command -v go >/dev/null 2>&1 && [ "$GO_WARNED" -eq 0 ]; then
-        warn "Go isn't installed — 'go install' tools will fail. Install Go: sudo apt install -y golang-go"
+        warn "Go isn't installed, 'go install' tools will fail. Install Go: sudo apt install -y golang-go"
         GO_WARNED=1
     fi
     if ask "install $name now?"; then
         say "installing $name…"
         if eval "$method"; then ok "$name installed"; else
-            warn "$name install failed — install it manually: $method"
+            warn "$name install failed, install it manually: $method"
             STILL_MISSING+=("$name"); fi
     else
         STILL_MISSING+=("$name")
     fi
 done
 
-# testssl.sh — special (git clone + symlink, not a package)
+# testssl.sh, special (git clone + symlink, not a package)
 if command -v testssl.sh >/dev/null 2>&1; then
     ok "testssl.sh"
 else
@@ -291,7 +291,7 @@ else
             sudo ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh && ok "testssl.sh installed" \
                 || warn "symlink failed"
         else
-            warn "clone failed — do it manually"; STILL_MISSING+=("testssl.sh")
+            warn "clone failed, do it manually"; STILL_MISSING+=("testssl.sh")
         fi
     else
         STILL_MISSING+=("testssl.sh")
@@ -303,12 +303,12 @@ fi
 # and dropped at the tool root, where nigredo resolves it (like FunnelWeb.py).
 say "Script tools:"
 if [ -f "FunnelWeb.py" ]; then ok "FunnelWeb.py (bundled)"; else
-    warn "FunnelWeb.py missing from package — fetch it from \
+    warn "FunnelWeb.py missing from package, fetch it from \
 https://github.com/FulcanelliR/FunnelWeb (git clone, or download FunnelWeb.py \
 plus its companion modules into this directory)"; fi
 if command -v cloud_enum >/dev/null 2>&1 || command -v cloud-enum >/dev/null 2>&1 \
         || [ -f "cloud_enum.py" ]; then ok "cloud_enum"; else
-    warn "cloud_enum not found — install it (pip install cloud_enum / apt)"; fi
+    warn "cloud_enum not found, install it (pip install cloud_enum / apt)"; fi
 if [ -f "PartyOn.py" ]; then
     ok "PartyOn.py (at tool root)"
 else
@@ -332,7 +332,7 @@ else
         sed -i 's/^apikey = "API Key"$/apikey = os.getenv("DEHASHED_API_KEY", "").strip() or "API Key"/' ./PartyOn.py
         ok "PartyOn ready -> ./PartyOn.py (reads DEHASHED_API_KEY from nigredo)"
     else
-        warn "PartyOn.py not found — install git, or clone \
+        warn "PartyOn.py not found, install git, or clone \
 https://github.com/FulcanelliR/PartyOn into this directory manually"
     fi
 fi
@@ -340,19 +340,19 @@ fi
 # ----------------------------------------------- nmap raw-socket capability
 # nigredo runs as a NORMAL USER (no sudo). Raw scans (-sS, stealth -sA/-sF/-sN/
 # -sX, -sU, -O) need raw sockets, which normally means root. Instead of running
-# the whole pipeline as root, grant JUST nmap the cap_net_raw capability — then
+# the whole pipeline as root, grant JUST nmap the cap_net_raw capability, then
 # the user runs nigredo with no sudo and nothing can be escalated to root.
 # NOTE: apt replaces the nmap binary on upgrade and the capability is WIPED with
 # it, so re-run this step (or ./setup.sh) after every nmap upgrade.
 say "nmap raw-socket capability (lets nigredo run without sudo):"
 _NMAP_BIN="$(command -v nmap 2>/dev/null)"
 if [ -z "$_NMAP_BIN" ]; then
-    warn "nmap not installed yet — skipping capability grant (install nmap, then re-run ./setup.sh)"
+    warn "nmap not installed yet, skipping capability grant (install nmap, then re-run ./setup.sh)"
 elif ! command -v setcap >/dev/null 2>&1 || ! command -v getcap >/dev/null 2>&1; then
     miss "getcap/setcap missing (package libcap2-bin)."
     if ask "install libcap2-bin now?"; then
         sudo apt install -y libcap2-bin >/dev/null 2>&1 && ok "libcap2-bin installed" \
-            || warn "libcap2-bin install failed — install it, then re-run ./setup.sh"
+            || warn "libcap2-bin install failed, install it, then re-run ./setup.sh"
     fi
 fi
 _NMAP_BIN="$(command -v nmap 2>/dev/null)"
@@ -363,16 +363,16 @@ if [ -n "$_NMAP_BIN" ] && command -v getcap >/dev/null 2>&1; then
     if getcap "$_NMAP_REAL" 2>/dev/null | grep -q cap_net_raw; then
         ok "nmap already has cap_net_raw ($_NMAP_REAL)"
     else
-        warn "nmap lacks cap_net_raw — raw scans would fall back to a connect scan."
+        warn "nmap lacks cap_net_raw, raw scans would fall back to a connect scan."
         if ask "grant nmap cap_net_raw now (sudo setcap on $_NMAP_REAL)?"; then
             if sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$_NMAP_REAL"; then
-                ok "granted — nigredo runs raw scans as a normal user (re-apply after nmap upgrades)"
+                ok "granted, nigredo runs raw scans as a normal user (re-apply after nmap upgrades)"
             else
-                warn "setcap failed — grant it manually: sudo setcap \
+                warn "setcap failed, grant it manually: sudo setcap \
 cap_net_raw,cap_net_admin,cap_net_bind_service+eip $_NMAP_REAL  (or run nigredo under sudo)"
             fi
         else
-            warn "skipped — run nigredo under sudo, or grant later: sudo setcap \
+            warn "skipped, run nigredo under sudo, or grant later: sudo setcap \
 cap_net_raw,cap_net_admin,cap_net_bind_service+eip $_NMAP_REAL"
         fi
     fi
@@ -380,7 +380,7 @@ fi
 
 # ------------------------------------------------------ 3. sudo/PATH symlinks
 # OPTIONAL fallback: with the nmap capability above, nigredo runs as a normal
-# user and Go tools in ~/go/bin resolve normally — no symlinks needed. These
+# user and Go tools in ~/go/bin resolve normally, no symlinks needed. These
 # symlinks only matter if you deliberately run nigredo under sudo (where Go
 # tools in ~/go/bin fall off root's PATH).
 say "Sudo PATH fix (only needed if you run under sudo):"
@@ -390,7 +390,7 @@ for b in subfinder shuffledns dnsx nuclei ffuf feroxbuster gitleaks trufflehog s
     [ -n "$src" ] && [ ! -e "/usr/local/bin/$b" ] && NEED_LINK+=("$b|$src")
 done
 if [ "${#NEED_LINK[@]}" -gt 0 ]; then
-    warn "${#NEED_LINK[@]} Go tool(s) not in /usr/local/bin — they'll be invisible under sudo."
+    warn "${#NEED_LINK[@]} Go tool(s) not in /usr/local/bin, they'll be invisible under sudo."
     if ask "symlink them into /usr/local/bin so they work under sudo?"; then
         for entry in "${NEED_LINK[@]}"; do
             IFS='|' read -r b src <<< "$entry"

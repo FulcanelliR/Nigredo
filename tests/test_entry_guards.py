@@ -17,10 +17,8 @@ from pathlib import Path
 import prima_materia.tools as T
 import prima_materia.ffuf_tool as F
 
-
 def _tmp() -> Path:
     return Path(tempfile.mkdtemp())
-
 
 def _capture(fn) -> str:
     buf = io.StringIO()
@@ -31,7 +29,6 @@ def _capture(fn) -> str:
     finally:
         sys.stdout = old
     return buf.getvalue()
-
 
 def test_blank_only_file_is_skipped_with_reason():
     """A whitespace-only urls.txt (size > 0, zero real lines) must be skipped by
@@ -55,7 +52,6 @@ def test_blank_only_file_is_skipped_with_reason():
     assert "skipping" in out_ferox and "blank-only" in out_ferox, out_ferox
     assert "skipping" in out_nuclei and "blank-only" in out_nuclei, out_nuclei
 
-
 def test_real_file_passes_the_guard():
     """A urls.txt with a real target must NOT trip the 'no web targets' guard."""
     d = _tmp()
@@ -70,7 +66,6 @@ def test_real_file_passes_the_guard():
     assert "no web targets" not in out, \
         f"real target file was wrongly skipped: {out!r}"
 
-
 def test_helpers_agree_on_blank_vs_real():
     """The pipeline and tools helpers must classify targets identically."""
     import prima_materia.pipeline as P
@@ -81,7 +76,6 @@ def test_helpers_agree_on_blank_vs_real():
     blank.write_text("\n\n")
     assert P._has_real_targets(real) is T._file_has_real_targets(real) is True
     assert P._has_real_targets(blank) is T._file_has_real_targets(blank) is False
-
 
 if __name__ == "__main__":
     test_blank_only_file_is_skipped_with_reason()

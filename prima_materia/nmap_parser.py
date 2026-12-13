@@ -7,28 +7,25 @@ import defusedxml.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
-
 @dataclass
 class Port:
     portid: int
     protocol: str
-    state: str                      # open | closed | filtered | open|filtered | ...
+    state: str
     reason: str = ""
     service: str = ""
     product: str = ""
     version: str = ""
     extrainfo: str = ""
-    # richer service-detection fields from -sV
-    ostype: str = ""                # OS the service reveals (e.g. "Windows")
-    cpe: list[str] = field(default_factory=list)  # e.g. cpe:/a:microsoft:iis:10.0
-    tunnel: str = ""                # "ssl" when nmap sees TLS wrapping the service
-    method: str = ""               # "probed" | "table" — how service was identified
-    conf: str = ""                 # confidence 0-10
-    servicefp: str = ""            # service fingerprint (raw)
-    hostname: str = ""             # hostname the service presented (cert CN, etc.)
-    devicetype: str = ""           # router/switch/printer/etc.
+    ostype: str = ""
+    cpe: list[str] = field(default_factory=list)
+    tunnel: str = ""
+    method: str = ""
+    conf: str = ""
+    servicefp: str = ""
+    hostname: str = ""
+    devicetype: str = ""
     scripts: dict[str, str] = field(default_factory=dict)
-
 
 @dataclass
 class OSClass:
@@ -38,7 +35,6 @@ class OSClass:
     type: str = ""
     accuracy: str = ""
 
-
 @dataclass
 class Host:
     address: str
@@ -46,9 +42,9 @@ class Host:
     status: str = ""
     os_matches: list[str] = field(default_factory=list)
     os_classes: list[OSClass] = field(default_factory=list)
-    os_accuracy: str = ""           # accuracy of the top osmatch
+    os_accuracy: str = ""
     uptime_seconds: str = ""
-    distance: str = ""              # network hops
+    distance: str = ""
     ports: list[Port] = field(default_factory=list)
 
     @property
@@ -63,7 +59,6 @@ class Host:
         """Comma-separated list of open TCP ports for feeding back to nmap -p."""
         return ",".join(str(p.portid) for p in self.open_ports if p.protocol == "tcp")
 
-
 def parse(xml_path: str | Path) -> list[Host]:
     tree = ET.parse(xml_path)
     root = tree.getroot()
@@ -73,7 +68,6 @@ def parse(xml_path: str | Path) -> list[Host]:
         status_el = host_el.find("status")
         status = status_el.get("state", "") if status_el is not None else ""
 
-        # prefer the IPv4/IPv6 address; fall back to any addr
         address = ""
         for addr_el in host_el.findall("address"):
             if addr_el.get("addrtype") in ("ipv4", "ipv6"):
@@ -95,7 +89,6 @@ def parse(xml_path: str | Path) -> list[Host]:
             if om.get("name")
         ]
 
-        # richer OS data: accuracy of top match, osclass breakdown
         os_accuracy = ""
         first_match = host_el.find("os/osmatch")
         if first_match is not None:
@@ -109,7 +102,6 @@ def parse(xml_path: str | Path) -> list[Host]:
                 type=oc.get("type", ""),
                 accuracy=oc.get("accuracy", ""),
             ))
-        # also catch osclass directly under <os> (some nmap versions)
         for oc in host_el.findall("os/osclass"):
             os_classes.append(OSClass(
                 vendor=oc.get("vendor", ""),
@@ -150,7 +142,6 @@ def parse(xml_path: str | Path) -> list[Host]:
                 port.servicefp = service_el.get("servicefp", "")
                 port.hostname = service_el.get("hostname", "")
                 port.devicetype = service_el.get("devicetype", "")
-                # CPEs: one service can carry several <cpe> children
                 port.cpe = [c.text for c in service_el.findall("cpe") if c.text]
             for script_el in port_el.findall("script"):
                 sid = script_el.get("id", "")

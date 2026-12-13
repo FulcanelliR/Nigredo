@@ -1,4 +1,4 @@
-"""Cache (Stockpiler Exp) — online PoC-exploit lookup for the client's CVEs.
+"""Cache (Stockpiler Exp), online PoC-exploit lookup for the client's CVEs.
 
 WHAT IT DOES
   After cvemap maps the client's discovered tech -> CVE IDs, Cache looks up which
@@ -14,17 +14,17 @@ SOURCE (online, no local collection, no GitHub token)
   nomi-sec/PoC-in-GitHub), served live by a purpose-built API. So Cache is the
   universal freebie: it needs no 1TB local collection and never hits GitHub's own
   API/rate limits. If the local Stockpiler tool IS installed, that can be used
-  instead (faster/offline) — Cache is the default that works for everyone.
+  instead (faster/offline), Cache is the default that works for everyone.
 
 QUERY STRATEGY (keeps request volume low)
-  1. CVE ID  — primary, precise. One request per CVE cvemap found. Listed first.
-  2. tech    — supplementary, noisy substring match. Listed at the BOTTOM of the
+  1. CVE ID , primary, precise. One request per CVE cvemap found. Listed first.
+  2. tech   , supplementary, noisy substring match. Listed at the BOTTOM of the
                workbook for the analyst. Optional.
 
 OUTPUT
   Groups PoC URLs under the query (CVE/tech) that found them, into the "Cache"
   workbook tab + a log file. URL + short description + star count (all free from
-  the API JSON). NEVER downloads/clones any repo — just records URLs.
+  the API JSON). NEVER downloads/clones any repo, just records URLs.
 
 SAFETY
   PoCs are third-party; some are fake or malware (upstream's own warning). The
@@ -43,9 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-
 API_BASE = "https://poc-in-github.motikan2010.net/api/v1/"
-
 
 @dataclass
 class PoCEntry:
@@ -54,20 +52,17 @@ class PoCEntry:
     description: str = ""
     stars: int = 0
 
-
 @dataclass
 class CacheResult:
-    query: str                      # the CVE ID or tech name searched
-    kind: str                       # "cve" | "tech"
-    pocs: list = field(default_factory=list)   # list[PoCEntry]
-
+    query: str
+    kind: str
+    pocs: list = field(default_factory=list)
 
 class _RateLimited(Exception):
     """The PoC API answered 'too fast' (HTTP 429/403). Carries Retry-After secs."""
     def __init__(self, retry_after: float = 0.0):
         super().__init__("rate limited")
         self.retry_after = retry_after
-
 
 class _RateLimiter:
     """Shared politeness + adaptive backoff across worker threads. Every request
@@ -90,10 +85,9 @@ class _RateLimiter:
             backoff = retry_after if retry_after > 0 else max(2.0, self.base_delay * 4)
             self._cooldown_until = max(self._cooldown_until,
                                        time.monotonic() + backoff)
-            self.base_delay = min(self.base_delay * 1.5, 5.0)   # stay slower after a warning
-            print(f"[Cache (Stockpiler Exp)] PoC API asked us to slow down — "
+            self.base_delay = min(self.base_delay * 1.5, 5.0)
+            print(f"[Cache (Stockpiler Exp)] PoC API asked us to slow down, "
                   f"backing off {backoff:.0f}s")
-
 
 def _api_get(params: dict, timeout: int = 15) -> dict | None:
     """One GET to the PoC-in-GitHub API. Returns parsed JSON, None on an ordinary
@@ -116,7 +110,6 @@ def _api_get(params: dict, timeout: int = 15) -> dict | None:
     except Exception:  # noqa: BLE001 (network/JSON/timeout -> treat as no result)
         return None
 
-
 def _lookup_with_backoff(params: dict, limiter: "_RateLimiter",
                          max_retries: int = 3, cve_hint: str = "") -> list:
     """Fetch + parse one query, retrying with shared backoff when the API
@@ -135,7 +128,6 @@ def _lookup_with_backoff(params: dict, limiter: "_RateLimiter",
         return _parse_pocs(data, cve_hint=cve_hint)
     return []
 
-
 def _parse_pocs(data: dict, cve_hint: str = "") -> list:
     """Pull PoCEntry list out of the API's {"pocs":[...]} response."""
     out = []
@@ -153,10 +145,8 @@ def _parse_pocs(data: dict, cve_hint: str = "") -> list:
             description=(p.get("description") or "").strip(),
             stars=stars,
         ))
-    # highest-starred first — a rough quality/popularity signal
     out.sort(key=lambda e: e.stars, reverse=True)
     return out
-
 
 def lookup_cve(cve_id: str, delay: float = 0.5, limiter: "_RateLimiter | None" = None,
                max_retries: int = 3) -> CacheResult:
@@ -166,7 +156,6 @@ def lookup_cve(cve_id: str, delay: float = 0.5, limiter: "_RateLimiter | None" =
     pocs = _lookup_with_backoff({"cve_id": cve_id}, lim, max_retries, cve_hint=cve_id)
     return CacheResult(query=cve_id, kind="cve", pocs=pocs)
 
-
 def lookup_tech(tech: str, delay: float = 0.5, limiter: "_RateLimiter | None" = None,
                 max_retries: int = 3) -> CacheResult:
     """Supplementary: fuzzy search by tech/product name (noisier)."""
@@ -174,7 +163,6 @@ def lookup_tech(tech: str, delay: float = 0.5, limiter: "_RateLimiter | None" = 
     lim = limiter or _RateLimiter(base_delay=delay)
     pocs = _lookup_with_backoff({"q": tech}, lim, max_retries)
     return CacheResult(query=tech, kind="tech", pocs=pocs)
-
 
 def run_cache(outdir: Path, cve_ids: list, tech_names: list | None = None,
               enabled: bool = True) -> Path | None:
@@ -186,7 +174,7 @@ def run_cache(outdir: Path, cve_ids: list, tech_names: list | None = None,
     cve_ids = sorted({c.strip().upper() for c in (cve_ids or []) if c.strip()})
     tech_names = sorted({t.strip() for t in (tech_names or []) if t.strip()})
     if not cve_ids and not tech_names:
-        print("[Cache (Stockpiler Exp)] no CVEs or tech to look up — skipping")
+        print("[Cache (Stockpiler Exp)] no CVEs or tech to look up, skipping")
         return None
 
     print(f"[Cache (Stockpiler Exp)] looking up public PoCs for "
@@ -196,9 +184,6 @@ def run_cache(outdir: Path, cve_ids: list, tech_names: list | None = None,
 
     results: list = []
     hit_cves = 0
-    # Look CVEs up in parallel (capped at 5) sharing ONE rate limiter, so a 429
-    # backs every worker off together instead of getting us blocked. Order is
-    # preserved (ex.map).
     limiter = _RateLimiter(base_delay=0.5)
     if cve_ids:
         workers = min(5, len(cve_ids))
@@ -209,19 +194,17 @@ def run_cache(outdir: Path, cve_ids: list, tech_names: list | None = None,
             results.append(r)
             if r.pocs:
                 hit_cves += 1
-    # tech lookups are few and noisy — keep them sequential on the same limiter
     for tech in tech_names:
         results.append(lookup_tech(tech, limiter=limiter))
 
     total_pocs = sum(len(r.pocs) for r in results)
     if hit_cves:
         print(f"[Cache (Stockpiler Exp)] {hit_cves}/{len(cve_ids)} CVE(s) have "
-              f"public PoCs — {total_pocs} exploit URL(s) recorded. See the "
-              f"'Cache' report tab (review before running — some PoCs are malware).")
+              f"public PoCs, {total_pocs} exploit URL(s) recorded. See the "
+              f"'Cache' report tab (review before running, some PoCs are malware).")
     else:
         print(f"[Cache (Stockpiler Exp)] no public PoCs found for the client's CVEs.")
 
-    # persist for the report
     out = Path(outdir) / "cache_pocs.json"
     payload = []
     for r in results:
@@ -233,9 +216,8 @@ def run_cache(outdir: Path, cve_ids: list, tech_names: list | None = None,
         })
     out.write_text(json.dumps(payload, indent=2))
 
-    # human-readable log too
     log = Path(outdir) / "cache_pocs.log"
-    lines = ["Cache (Stockpiler Exp) — public PoC lookup",
+    lines = ["Cache (Stockpiler Exp), public PoC lookup",
              "WARNING: PoCs are third-party; some may be fake or malware. "
              "Review source before executing.", ""]
     for r in results:
@@ -243,7 +225,7 @@ def run_cache(outdir: Path, cve_ids: list, tech_names: list | None = None,
             continue
         lines.append(f"[{r.kind.upper()}] {r.query}")
         for p in r.pocs:
-            lines.append(f"    {p.html_url}  (★{p.stars})  {p.description[:100]}")
+            lines.append(f"    {p.html_url}  ({p.stars})  {p.description[:100]}")
         lines.append("")
     log.write_text("\n".join(lines))
     return out

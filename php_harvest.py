@@ -1,4 +1,4 @@
-"""php_harvest.py — PHP endpoint fetch, source-disclosure hunt, and save for FunnelWeb.
+"""php_harvest.py, PHP endpoint fetch, source-disclosure hunt, and save for FunnelWeb.
 
 Mirrors js_harvest.py's pattern (discover -> fetch unique -> save -> manifest ->
 Phase B consumes the folder), with two PHP-specific additions:
@@ -6,10 +6,10 @@ Phase B consumes the folder), with two PHP-specific additions:
   1. SOURCE DETECTION. Requesting `page.php` normally returns the RENDERED HTML
      (the server executes the PHP), not source. But a misconfigured server may
      serve `.php` as text. We detect responses that actually contain PHP source
-     (a `<?php` / `<?=` tag) — that's a source-disclosure FINDING, and it's the
+     (a `<?php` / `<?=` tag), that's a source-disclosure FINDING, and it's the
      only content worth handing to semgrep.
 
-  2. SOURCE-DISCLOSURE VARIANT HUNT (default on — it's semgrep's feeder). For
+  2. SOURCE-DISCLOSURE VARIANT HUNT (default on, it's semgrep's feeder). For
      each discovered `.php` URL we also try common backup/source leftovers
      (page.php.bak, page.php~, page.phps, page.php.txt, ...). These return raw
      source when present. This is the main mechanism that produces real PHP code
@@ -37,17 +37,12 @@ try:
 except ImportError:  # pragma: no cover
     aiofiles = None
 
-
-# backup/source-leftover extensions appended to a discovered .php URL. These are
-# where exposed PHP SOURCE actually shows up (feeds semgrep).
 SOURCE_VARIANT_SUFFIXES = [
     ".bak", "~", ".phps", ".txt", ".old", ".save", ".swp", ".orig", ".copy",
     ".php.bak", ".inc",
 ]
 
-# markers that a response body is actual PHP SOURCE, not rendered HTML output
 PHP_SOURCE_MARKERS = (b"<?php", b"<?=")
-
 
 def discover_php_urls(html_content: str, base_url: str, links: list[str] | None = None) -> list[str]:
     """Pull .php endpoints referenced by a page. Uses already-extracted links
@@ -56,7 +51,6 @@ def discover_php_urls(html_content: str, base_url: str, links: list[str] | None 
     candidates = list(links or [])
     if not candidates:
         import re
-        # hrefs/srcs pointing at .php (with optional query)
         for m in re.finditer(r'(?:href|src|action)\s*=\s*["\']([^"\']+\.php[^"\']*)["\']',
                              html_content, re.IGNORECASE):
             candidates.append(m.group(1))
@@ -70,27 +64,24 @@ def discover_php_urls(html_content: str, base_url: str, links: list[str] | None 
             found.add(urljoin(base_url, c))
     return sorted(found)
 
-
 def _safe_php_filename(url: str) -> str:
     p = urlparse(url)
     name = (p.path.strip("/").replace("/", "_") or "index")
     if p.query:
         qh = hashlib.sha1(p.query.encode()).hexdigest()[:8]
         name = f"{name}__{qh}"
-    # keep it filesystem-safe
     name = "".join(c if (c.isalnum() or c in "._-~") else "_" for c in name)
     return name[:180] or "index.php"
-
 
 @dataclass
 class PHPFile:
     url: str
     local_path: str = ""
-    source_path: str = ""            # set if this was confirmed PHP source
+    source_path: str = ""
     sha256: str = ""
     bytes_len: int = 0
-    is_source: bool = False          # response contained <?php (source disclosure)
-    is_variant: bool = False         # came from the backup/source-variant hunt
+    is_source: bool = False
+    is_variant: bool = False
     referring_pages: set = field(default_factory=set)
     error: str = ""
 
@@ -104,7 +95,6 @@ class PHPFile:
             self.url, self.local_path, "Y" if self.is_source else "",
             "; ".join(note), self.error,
         ]]
-
 
 class PHPHarvester:
     """Fetches .php endpoints, hunts source-disclosure variants, saves them, and
@@ -134,19 +124,13 @@ class PHPHarvester:
         self._lock = asyncio.Lock()
 
     def note_urls(self, php_urls, referring_page: str) -> None:
-        # Option (a): scope the PHP harvest to ON-DOMAIN only. Third-party PHP
-        # (facebook etc.) is out of scope for an external pentest, can't be
-        # source-disclosed anyway, and probing it is noise + off-scope traffic —
-        # so skip it. (Unlike js_harvest, where third-party JS = real supply-chain
-        # value.) The old filter was only removed because it was CALLED with a full
-        # URL; _is_target_domain wants a NETLOC, so we pass urlparse(u).netloc.
         for u in php_urls:
             try:
                 _netloc = urlparse(u).netloc
             except Exception:
                 _netloc = ""
             if not self.is_target_domain(_netloc):
-                continue   # off-domain / third-party PHP -> not harvested
+                continue
             pf = self.files.get(u)
             if pf is None:
                 pf = PHPFile(url=u)
@@ -156,24 +140,18 @@ class PHPHarvester:
 
     def _variant_urls(self, php_url: str) -> list[str]:
         """Build the backup/source-leftover URLs to try for a given .php URL."""
-        base = php_url.split("?", 1)[0]          # drop query for variant probing
+        base = php_url.split("?", 1)[0]
         out = []
         for suf in SOURCE_VARIANT_SUFFIXES:
             if suf == "~":
                 out.append(base + "~")
             elif suf == ".php.bak":
-                # The suffix-appended form page.php.bak is already produced by the
-                # plain ".bak" suffix below, so here we add the EXTENSION-REPLACED
-                # backup instead of a duplicate: page.php -> page.bak (a common way
-                # editors/admins leave a backup). Previously this branch produced
-                # page.php.bak too, so page.bak was never probed.
                 if base.lower().endswith(".php"):
                     out.append(base[:-4] + ".bak")
                 else:
                     out.append(base + ".bak")
             else:
                 out.append(base + suf)
-        # dedupe while preserving order
         seen, uniq = set(), []
         for u in out:
             if u not in seen:
@@ -200,7 +178,6 @@ class PHPHarvester:
                 await self._fetch_one(url, pf, session, is_variant=False)
                 if self.rate_delay:
                     await asyncio.sleep(self.rate_delay)
-                # hunt source-disclosure variants (semgrep's feeder)
                 if self.hunt_variants:
                     for vurl in self._variant_urls(url):
                         if vurl in self.files:
@@ -236,15 +213,9 @@ class PHPHarvester:
             pf.error = "empty"
             return
 
-        # is this actual PHP SOURCE (disclosure) or just rendered HTML output?
         is_source = any(m in body for m in PHP_SOURCE_MARKERS)
         pf.is_source = is_source
 
-        # A .php page that renders to HTML has no value for the PHP tools we
-        # have (semgrep only scans confirmed source) and is already captured by
-        # the crawl. Still fetch non-source responses — to catch a misconfigured
-        # server leaking source, and to anchor the backup-variant hunt — but do
-        # NOT save the rendered HTML to php/ or emit a report row for it.
         if not is_source:
             pf.bytes_len = len(body)
             return
@@ -283,7 +254,6 @@ class PHPHarvester:
         pf.sha256 = digest
         pf.bytes_len = len(body)
 
-        # confirmed source -> also drop a .php copy in php/source/ for semgrep
         if is_source:
             src_name = fname
             if not src_name.endswith(".php"):
@@ -314,11 +284,8 @@ class PHPHarvester:
 
     def report_rows(self) -> list[list[str]]:
         rows = []
-        # FW-5: 200/useful results first; non-200 (pf.error set) are NOT dropped,
-        # just deprioritized to the bottom of the PHP group so the useful hits
-        # (disclosed source, live pages) list higher.
         for pf in sorted(self.files.values(), key=lambda pf: (bool(pf.error), pf.url)):
-            if pf.local_path or pf.error:      # skip pure 404 variant noise
+            if pf.local_path or pf.error:
                 rows.extend(pf.as_rows())
         return rows
 
@@ -332,7 +299,7 @@ class PHPHarvester:
                         "Error"])
             for pf in self.files.values():
                 if not (pf.local_path or pf.error):
-                    continue           # don't log the 404 variant misses
+                    continue
                 w.writerow([
                     pf.url, pf.local_path, pf.source_path,
                     "Y" if pf.is_source else "", "Y" if pf.is_variant else "",

@@ -15,9 +15,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
-# tool -> (phase, human label, prerequisite description or None)
-# prerequisite is checked at runtime against the client output dir.
 PHASE0_TOOLS = ["httpx", "katana", "gau", "nuclei", "ffuf", "feroxbuster", "nomore403", "testssl", "sns", "sshaudit"]
 PHASE1_TOOLS = ["dnsrecon", "dnstwist", "dkim", "subdomains", "takeover", "submutate", "cvemap", "fileenum", "buckets", "cloud_enum", "trufflehog", "gitleaks", "funnelweb"]
 PHASE2_TOOLS = ["emailenum", "partyon", "snov"]
@@ -51,9 +48,7 @@ TOOL_LABELS = {
     "snov": "SnovFall (domain emails)",
 }
 
-# phase-0 web/ssh tools need the nmap scan's results.json to know what to hit
 PHASE0_NEEDS_SCAN = {"nuclei", "ffuf", "feroxbuster", "testssl", "sns", "sshaudit"}
-
 
 def _prompt(msg: str) -> str:
     try:
@@ -61,13 +56,11 @@ def _prompt(msg: str) -> str:
     except EOFError:
         return ""
 
-
 def _scan_results_exist(results_dir: Path) -> bool:
     """True if a phase-0 results.json exists for any client under results_dir."""
     if not results_dir.exists():
         return False
     return any(results_dir.glob("*/results.json"))
-
 
 def main_menu(results_dir: Path) -> dict | None:
     """Show the top menu. Returns a dict describing the choice, or None to quit.
@@ -78,7 +71,7 @@ def main_menu(results_dir: Path) -> dict | None:
       {"mode": "single", "tool": "<name>"}
     """
     print("\n" + "=" * 60)
-    print(" nigredo — run menu")
+    print(" nigredo, run menu")
     print("=" * 60)
     print("  1) Everything            (phase 0 scan -> recon -> email)")
     print("  2) Start from a phase    (pick 0, 1, or 2 and run to the end)")
@@ -97,18 +90,16 @@ def main_menu(results_dir: Path) -> dict | None:
     print("  (not a valid choice)")
     return main_menu(results_dir)
 
-
 def _phase_menu() -> dict | None:
     print("\nStart from which phase? (runs that phase through to the end)")
-    print("  0) Phase 0 — active scanning")
-    print("  1) Phase 1 — passive recon")
-    print("  2) Phase 2 — email enumeration")
+    print("  0) Phase 0, active scanning")
+    print("  1) Phase 1, passive recon")
+    print("  2) Phase 2, email enumeration")
     print("  b) back")
     c = _prompt("Choose [0-2/b]: ")
     if c in ("0", "1", "2"):
         return {"mode": "from_phase", "phase": int(c)}
     return None
-
 
 def _single_tool_menu(results_dir: Path) -> dict | None:
     have_scan = _scan_results_exist(results_dir)
@@ -123,16 +114,16 @@ def _single_tool_menu(results_dir: Path) -> dict | None:
             label = TOOL_LABELS.get(t, t)
             blocked = t in PHASE0_NEEDS_SCAN and not have_scan
             if blocked:
-                print(f"   --) {label}  (unavailable — requires phase 0 nmap scan)")
+                print(f"   --) {label}  (unavailable, requires phase 0 nmap scan)")
             else:
                 print(f"   {idx:>2}) {label}")
                 index_map[idx] = t
                 idx += 1
 
     print("\nRun a single tool:")
-    section("Phase 0 — active scanning", PHASE0_TOOLS)
-    section("Phase 1 — passive recon", PHASE1_TOOLS)
-    section("Phase 2 — email", PHASE2_TOOLS)
+    section("Phase 0, active scanning", PHASE0_TOOLS)
+    section("Phase 1, passive recon", PHASE1_TOOLS)
+    section("Phase 2, email", PHASE2_TOOLS)
     print("\n    b) back")
 
     c = _prompt("Choose a number: ")

@@ -9,7 +9,7 @@ in-scope hosts, and a consolidated Excel deliverable at the end. It wires ~30 in
 trufflehog, gitleaks, DeHashed, Snov.io, and more) into one resumable, scope-aware pipeline
 and folds every result into one workbook.
 
-> ⚠️ **Authorized use only.** nigredo performs active scanning (nmap SYN scans, directory
+> **Authorized use only.** nigredo performs active scanning (nmap SYN scans, directory
 > fuzzing, template-based vuln checks) and breach/credential lookups, and can optionally
 > password-spray. Run it **only** against systems you have explicit written authorization to
 > test. You are responsible for staying within your rules of engagement.
