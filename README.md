@@ -437,6 +437,7 @@ flowchart TD
     RECON --> RPT
     FIN --> RPT
     RPT --> XLSX["final_report.xlsx<br/>(+ scan_summary.xlsx)"]
+    XLSX --> ADJ["adjudicator (on demand)<br/>reads the results folder + state -> CLEAN/UNFINISHED verdict<br/>+ rebuilds the workbook from disk"]
 ```
 
 State is handed from stage to stage through on-disk artifacts (the "wires"): `targets.txt`,
