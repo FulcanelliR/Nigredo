@@ -32,9 +32,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from serpapi import search as serp_search
+    import serpapi
 except Exception:
-    serp_search = None
+    serpapi = None
 
 HONORIFICS = {"mr", "mrs", "ms", "miss", "mx", "dr", "prof", "sir", "madam", "dame"}
 CREDENTIALS = {
@@ -145,15 +145,16 @@ def discover_company_url(domain: str, api_key: str, business: str = "",
 
     Returns the confirmed canonical URL, or "" if none found / declined.
     Only meant to run as a FALLBACK when the URL field is blank."""
-    if serp_search is None:
+    if serpapi is None:
         return ""
     query = f'{domain} linkedin.com'
     if business:
         query = f'{business} {domain} linkedin.com'
     try:
-        params = {"engine": "google", "q": query, "api_key": api_key,
+        client = serpapi.Client(api_key=api_key)
+        params = {"engine": "google", "q": query,
                   "start": 0, "num": 10}
-        results = serp_search(params)
+        results = client.search(params)
     except Exception as e:  # noqa: BLE001
         print(f"[LinkThief] company-URL discovery search failed: {e}")
         return ""
@@ -203,21 +204,22 @@ def linkedin_search(business: str, api_key: str, max_results: int,
     a fixed fast cadence trips 503s, so each page request is retried with
     exponential backoff before giving up.
     """
-    if serp_search is None:
+    if serpapi is None:
         raise RuntimeError("serpapi not installed")
+    client = serpapi.Client(api_key=api_key)
     query = f'site:linkedin.com/in "{business}"'
     seen: set[str] = set()
     urls: list[str] = []
 
     def _search_with_backoff(params, max_retries=4):
-        """Call serp_search; on 503 / rate-limit / transient error, wait and
+        """Call client.search; on 503 / rate-limit / transient error, wait and
         retry with exponential backoff (2s, 4s, 8s, 16s). Returns {} if all
         retries fail, so the caller degrades (stops paging) rather than crashes."""
         delay = 2.0
         for attempt in range(max_retries + 1):
             try:
-                res = serp_search(params)
-                err = (res.get("error") or "") if isinstance(res, dict) else ""
+                res = client.search(params)
+                err = (res.get("error") or "") if hasattr(res, "get") else ""
                 if err and ("503" in err or "rate" in err.lower()
                             or "too many" in err.lower() or "temporarily" in err.lower()):
                     raise RuntimeError(err)
@@ -241,7 +243,7 @@ def linkedin_search(business: str, api_key: str, max_results: int,
             print("[LinkThief] serpapi credit cap reached, stopping pagination")
             break
         print(f"[+] (linkedin) offset {start}")
-        params = {"engine": "google", "q": query, "api_key": api_key,
+        params = {"engine": "google", "q": query,
                   "start": start, "num": 10}
         results = _search_with_backoff(params)
         if results:

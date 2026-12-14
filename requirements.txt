@@ -17,6 +17,6 @@ psutil
 pypdf
 PyVirtualDisplay    # imports as pyvirtualdisplay; needs Xvfb for headed stealth
 requests
-google-search-results  # imports as serpapi
+serpapi                 # official SerpApi client (serpapi.Client); NOT google-search-results, which shadows it
 python-whois        # imports as whois
 wordsegment

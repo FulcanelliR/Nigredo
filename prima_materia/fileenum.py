@@ -65,9 +65,9 @@ import logging
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 try:
-    from serpapi import search as serp_search
+    import serpapi
 except Exception:
-    serp_search = None
+    serpapi = None
 
 @dataclass
 class FileRow:
@@ -432,8 +432,9 @@ def serp_search_sensitive(domain: str, api_key: str, sleep_s: float,
     on the ledger, checks + records BEFORE each page so the cap actually stops the
     pass mid-spend (the old lump record at the end couldn't)."""
     global _serpapi_call_count
-    if serp_search is None:
+    if serpapi is None:
         raise RuntimeError("serpapi not installed")
+    client = serpapi.Client(api_key=api_key)
     from .api_budget import BudgetExceeded
     _capped = ledger is not None and ledger.caps.get("serpapi") is not None
     found: dict[str, str] = {}
@@ -444,11 +445,11 @@ def serp_search_sensitive(domain: str, api_key: str, sleep_s: float,
                 print("[fileenum] serpapi credit cap reached, stopping sensitive-dork pass")
                 return found
             print(f"[+] (sensitive) {dork[:40]} offset {start}")
-            params = {"engine": "google", "q": q, "api_key": api_key,
+            params = {"engine": "google", "q": q,
                       "start": start, "num": 10}
             _serpapi_call_count += 1
             try:
-                results = serp_search(params)
+                results = client.search(params)
             except Exception as e:  # noqa: BLE001
                 print(f"    dork search error: {e}")
                 break
@@ -472,8 +473,9 @@ def serp_search_sensitive(domain: str, api_key: str, sleep_s: float,
 def serp_search_filetype(domain: str, ext: str, api_key: str,
                          max_results: int, sleep_s: float, ledger=None) -> set[str]:
     global _serpapi_call_count
-    if serp_search is None:
+    if serpapi is None:
         raise RuntimeError("serpapi not installed")
+    client = serpapi.Client(api_key=api_key)
     from .api_budget import BudgetExceeded
     _capped = ledger is not None and ledger.caps.get("serpapi") is not None
     q = f"site:{domain} filetype:{ext}"
@@ -483,10 +485,10 @@ def serp_search_filetype(domain: str, ext: str, api_key: str,
             print(f"[fileenum] serpapi credit cap reached, stopping filetype:{ext}")
             break
         print(f"[+] ({ext}) SerpAPI offset {start}")
-        params = {"engine": "google", "q": q, "api_key": api_key,
+        params = {"engine": "google", "q": q,
                   "start": start, "num": 10}
         _serpapi_call_count += 1
-        results = serp_search(params)
+        results = client.search(params)
         organic = results.get("organic_results", [])
         for r in organic:
             link = (r.get("link") or "").strip()

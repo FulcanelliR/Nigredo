@@ -1647,8 +1647,8 @@ def add_linkthief_emails_sheet(wb, outdir, spray_domains=None):
                     if suffixes and not em.endswith(suffixes):
                         continue
                     cat = (r.get("category") or "").strip()
-                    name = " ".join(x for x in [(r.get("first") or "").strip(),
-                                                (r.get("last") or "").strip()] if x)
+                    name = " ".join(x for x in [(r.get("parsed_first") or "").strip(),
+                                                (r.get("parsed_last") or "").strip()] if x)
                     rows.append((em, cat, name))
         except OSError:
             continue
