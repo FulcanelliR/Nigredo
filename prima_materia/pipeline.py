@@ -370,6 +370,10 @@ class Pipeline:
         self._save_state(state)
 
     def _save_state(self, state: dict) -> None:
+        # A dry run must leave no resume artifacts: writing state.json here would
+        # make the NEXT real run resume and skip every stage this dry run "did".
+        if self.dry_run:
+            return
         self.state_file.write_text(json.dumps(state, indent=2, default=str))
 
     def _load_state(self) -> dict:
@@ -777,6 +781,43 @@ class Pipeline:
                 _tb.print_exc()
             return None
 
+    def _drop_cdn_fronted(self, targets: list[str]) -> list[str]:
+        """Hold back hostname targets that resolve ENTIRELY outside the IP scope
+        before active scanning.
+
+        ScopeGuard authorizes a hostname by name alone (DNS is attacker-
+        influenced, so it deliberately does not resolve). But when the engagement
+        DOES declare an IP scope, a hostname that resolves only to IPs outside
+        that scope is almost always a CDN/WAF edge (e.g. Cloudflare) fronting the
+        real origin, not the origin itself. nmap would otherwise spend a full
+        deep scan on third-party infrastructure and test neither the origin nor
+        the app. We skip those and tell the operator to scan the origin IP
+        directly (or add it to scope).
+
+        Only applies when the scope has IP rules; a hostname-only scope can't be
+        judged this way, so those pass through unchanged. A name that fails to
+        resolve also passes through (left to nmap), since we only drop on
+        positive evidence that EVERY resolved IP is out of scope."""
+        if self.dry_run or not self.guard.has_ip_rules():
+            return targets
+        kept: list[str] = []
+        dropped: list[tuple[str, list[str]]] = []
+        for t in targets:
+            if _looks_like_ip(t) or "/" in t:
+                kept.append(t)
+                continue
+            ips = _dig_ipv4(t, self.runner.command_log)
+            if ips and not any(self.guard.ip_in_scope(ip) for ip in ips):
+                dropped.append((t, ips))
+            else:
+                kept.append(t)
+        for name, ips in dropped:
+            print(f"[scope] {name} resolves only to out-of-scope IP(s) "
+                  f"{', '.join(ips)} (likely CDN/WAF-fronted); skipping active "
+                  f"scan. Scan the origin IP directly, or add it to "
+                  f"targets.txt/scope.txt.")
+        return kept
+
     def run(self) -> dict:
         targets = _load_lines(self.cfg.targets_file)
 
@@ -801,8 +842,16 @@ class Pipeline:
         self.guard.filter_targets(targets)
         print(f"[scope] {len(targets)} targets validated against allowlist")
 
+        targets = self._drop_cdn_fronted(targets)
+        if not targets:
+            raise ScopeViolation(
+                "Every target resolved to an IP outside the authorized IP scope "
+                "(likely all CDN/WAF-fronted). Add the origin IP(s) to "
+                "targets.txt or scope.txt, or point targets at the origin "
+                "directly.")
+
         from .metrics import RunMetrics
-        metrics = RunMetrics(self.outdir)
+        metrics = RunMetrics(self.outdir, dry_run=self.dry_run)
         self.metrics = metrics
         for t in targets:
             metrics.ensure_host(t)
@@ -1209,8 +1258,9 @@ class Pipeline:
                 if addr in state["results"]:
                     state["results"][addr]["hostnames"] = hostnames
 
-        results_path.write_text(json.dumps(state["results"], indent=2, default=str))
-        print(f"[done] recon results written to {results_path}")
+        if not self.dry_run:
+            results_path.write_text(json.dumps(state["results"], indent=2, default=str))
+            print(f"[done] recon results written to {results_path}")
 
         tc = self.tool_config
 

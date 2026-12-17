@@ -17,7 +17,7 @@ BINARY_REQUIREMENTS = {
     "subdomains": ["subfinder", "shuffledns", "dnsx"],
     "takeover": ["nuclei"],
     "submutate": ["dnsx"],
-    "cvemap": ["cvemap"],
+    "cvemap": ["vulnx"],
     "trufflehog": ["trufflehog"],
     "gitleaks": ["gitleaks", "git"],
 }

@@ -14,7 +14,7 @@ tools they wrap, not our code.)
 - **classifier**: Service classifier.
 - **cloud_enum**: cloud_enum (initstring) runner, active multi-cloud bucket enumeration (phase 1).
 - **config**: Configuration layer for the recon pipeline.
-- **cvemap_tool**: cvemap_tool.py, CVE enrichment for discovered technologies (ProjectDiscovery cvemap).
+- **cvemap_tool**: cvemap_tool.py, CVE enrichment for discovered technologies (ProjectDiscovery vulnx).
 - **dkim**: DKIM selector brute-forcer.
 - **dnsrecon_tool**: dnsrecon runner + output cleaner.
 - **dnstwist_tool**: dnstwist runner + output cleaner.

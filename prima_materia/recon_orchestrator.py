@@ -188,6 +188,10 @@ class ReconOrchestrator:
         return dict(default)
 
     def _save_state(self, state: dict) -> None:
+        # A dry run must leave no resume artifacts: writing recon_state.json here
+        # would make the NEXT real run skip every stage this dry run "did".
+        if self.dry_run:
+            return
         self.state_file.write_text(json.dumps(state, indent=2))
 
     def _fresh_start_if_completed(self) -> None:
@@ -346,7 +350,8 @@ class ReconOrchestrator:
             try:
                 fn(*args, **kwargs)
                 if tool_key:
-                    audit.mark_complete(self.outdir, tool_key, domain)
+                    if not self.dry_run:
+                        audit.mark_complete(self.outdir, tool_key, domain)
                     self._mark_done(state, domain, tool_key)
                 self.hearthbeat.beat(label)
                 return
@@ -756,8 +761,7 @@ class ReconOrchestrator:
                 print("[final:cvemap] CVE lookup on ALL discovered tech "
                       "(httpx + shodan + FunnelWeb)")
                 self._cvemap_hits = cvemap_tool.process(
-                    self.outdir, self.command_log, dry_run=self.dry_run,
-                    api_key=getattr(self.cfg, "cvemap_api_key", "")) or []
+                    self.outdir, self.command_log, dry_run=self.dry_run) or []
             except Exception as e:  # noqa: BLE001
                 print(f"[final:cvemap] skipped: {e}")
 

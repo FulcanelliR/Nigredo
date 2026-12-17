@@ -296,7 +296,7 @@ closed several bypasses here.
 ### 2.5 API credit ledger **[verified]**
 
 `api_budget.py` → `CreditLedger` meters spend against paid APIs (SerpAPI, Snov.io,
-DeHashed, GrayHatWarfare, Shodan, cvemap/PDCP) with per-tool caps; over-cap raises
+DeHashed, GrayHatWarfare, Shodan; the cvemap stage now uses keyless vulnx) with per-tool caps; over-cap raises
 `BudgetExceeded`. In campaign mode the ledger is shared across all client
 subprocesses through a lock-guarded file named by `NIGREDO_SHARED_LEDGER`, so N
 parallel clients honor ONE global cap instead of N separate ones.

@@ -28,10 +28,28 @@ ok()   { printf "  \033[1;32m\033[0m %s\n" "$*"; }
 miss() { printf "  \033[1;31m\033[0m %s\n" "$*"; }
 warn() { printf "  \033[1;33m!\033[0m %s\n" "$*"; }
 
+# Terminal + sudo capability. Without a TTY we cannot answer an interactive
+# prompt, and an interactive `sudo` password prompt would hang or fail silently.
+# So with no TTY we DECLINE prompts and COLLECT the sudo commands into a
+# copy-paste block printed at the end, instead of firing sudo blindly.
+if [ -t 0 ]; then HAVE_TTY=1; else HAVE_TTY=0; fi
+if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    SUDO_NONINTERACTIVE=1          # passwordless sudo is available
+else
+    SUDO_NONINTERACTIVE=0
+fi
+SUDO_NOTES=()
+# can_sudo: true if a sudo command can run now without a hanging password prompt.
+can_sudo() { [ "$SUDO_NONINTERACTIVE" -eq 1 ] || [ "$HAVE_TTY" -eq 1 ]; }
+note_sudo() { SUDO_NOTES+=("$1"); }
+
 # ask "question" -> returns 0 for yes, 1 for no. Honors --yes / --check-only.
+# With no TTY (and not --yes) it DECLINES rather than blindly defaulting to yes,
+# so we never auto-fire a sudo/install that can't be answered.
 ask() {
     [ "$CHECK_ONLY" -eq 1 ] && return 1
     [ "$AUTO_YES" -eq 1 ] && return 0
+    [ "$HAVE_TTY" -eq 0 ] && return 1
     local q="$1" a
     read -r -p "      $q [Y/n]: " a
     case "${a:-y}" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
@@ -49,7 +67,9 @@ if ! command -v uv >/dev/null 2>&1; then
     pip install --upgrade pip >/dev/null
     pip install -r requirements.txt || { miss "pip install failed"; exit 1; }
 else
-    uv venv "$VENV_NAME" || { miss "uv venv failed"; exit 1; }
+    # --clear so a re-run doesn't abort: `uv venv` exits with an error on a
+    # non-empty target path, and this script is meant to be safe to re-run.
+    uv venv --clear "$VENV_NAME" || { miss "uv venv failed"; exit 1; }
     # shellcheck disable=SC1090
     source "$VENV_NAME/bin/activate"
     uv pip install -r requirements.txt || { miss "uv pip install failed"; exit 1; }
@@ -62,11 +82,12 @@ ok "venv '$VENV_NAME' ready and Python deps installed"
 # install a broken/incompatible wheel (or fail to compile) while the overall
 # install still exits 0, which then crashes FunnelWeb at runtime with an obscure
 # ImportError hours into a run. Catch it HERE, loudly, at install time.
-# We're still inside the activated venv, but prefer `uv run --project .` when uv is
-# present so we check the exact interpreter the tool will use.
+# We're still inside the activated venv. There is no pyproject.toml (so
+# `--project .` would error); use `uv run --active` so uv checks the exact
+# interpreter of the venv we just activated, the one the tool will use.
 say "Verifying critical Python deps import…"
 if command -v uv >/dev/null 2>&1; then
-    _PYCHECK=(uv run --project . python -c)
+    _PYCHECK=(uv run --active python -c)
 else
     _PYCHECK=(python -c)
 fi
@@ -96,8 +117,8 @@ fi
 #     ./nigredo.sh start       # start the run
 #     ./nigredo.sh tools       # install missing external tools
 #
-# Under the hood the wrapper runs, e.g.:
-#     uv run python run.py engagement-init
+# Under the hood the wrapper activates the venv and runs, e.g.:
+#     uv run --active python run.py engagement-init
 # so deps + runtime share one environment, no more "installed but not
 # detected". `tools` installs via `uv pip install` into this same venv.
 #
@@ -117,13 +138,21 @@ if python -c "import patchright" 2>/dev/null; then
     # the downloads above is EXPECTED on Debian-family and safe to ignore.
     _pr="$(command -v patchright)"
     if [ -n "$_pr" ]; then
-        sudo "$_pr" install-deps chromium >/dev/null 2>&1 && ok "browser system deps installed" \
-            || warn "install-deps failed, if the browser won't launch: sudo $_pr install-deps chromium"
+        if can_sudo; then
+            sudo "$_pr" install-deps chromium >/dev/null 2>&1 && ok "browser system deps installed" \
+                || warn "install-deps failed, if the browser won't launch: sudo $_pr install-deps chromium"
+        else
+            note_sudo "sudo $_pr install-deps chromium"
+        fi
         # xvfb: lets FunnelWeb --stealth run the headed browser in an INVISIBLE display
         # (no window / no input grab). pyvirtualdisplay (the wrapper) is a pip dep.
         if command -v apt-get >/dev/null 2>&1; then
-            sudo apt-get install -y xvfb >/dev/null 2>&1 && ok "xvfb installed (invisible --stealth display)" \
-                || warn "xvfb install failed, --stealth shows a window (or: sudo apt install xvfb)"
+            if can_sudo; then
+                sudo apt-get install -y xvfb >/dev/null 2>&1 && ok "xvfb installed (invisible --stealth display)" \
+                    || warn "xvfb install failed, --stealth shows a window (or: sudo apt install xvfb)"
+            else
+                note_sudo "sudo apt-get install -y xvfb"
+            fi
         fi
     fi
 else
@@ -141,9 +170,10 @@ TOOLS=(
     "dnsx|dnsx|go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest"
     "nuclei|nuclei|go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"
     "ffuf|ffuf|go install github.com/ffuf/ffuf/v2@latest"
-    "feroxbuster|feroxbuster|sudo apt install -y feroxbuster"
-    "gitleaks|gitleaks|sudo apt install -y gitleaks"
-    "trufflehog|trufflehog|go install github.com/trufflesecurity/trufflehog/v3@latest"
+    # feroxbuster + trufflehog install via a piped curl|bash, whose '|' collides
+    # with this array's field separator, so they are handled in dedicated blocks
+    # below (after this loop), not here.
+    "gitleaks|gitleaks|go install github.com/zricethezav/gitleaks/v8@latest"
     "sns|sns|go install github.com/sw33tLie/sns@latest"
     # System tools
     "nmap|nmap|sudo apt install -y nmap"
@@ -175,9 +205,25 @@ done
 if [ -n "$_SECLISTS_FOUND" ]; then
     ok "SecLists ($_SECLISTS_FOUND)"
 else
-    miss "SecLists NOT found, ffuf & feroxbuster will skip without it.  →  \
-sudo apt install -y seclists   (or: git clone https://github.com/danielmiessler/SecLists \
-/usr/share/seclists)"
+    miss "SecLists NOT found, ffuf & feroxbuster will skip without it."
+    _SECLISTS_DST="$HOME/.local/share/seclists"
+    if ask "clone SecLists into $_SECLISTS_DST now (no sudo; nigredo finds it there)?"; then
+        if command -v git >/dev/null 2>&1; then
+            mkdir -p "$(dirname "$_SECLISTS_DST")"
+            if git clone --depth 1 https://github.com/danielmiessler/SecLists "$_SECLISTS_DST"; then
+                ok "SecLists cloned ($_SECLISTS_DST)"
+            else
+                warn "SecLists clone failed; manual: git clone --depth 1 \
+https://github.com/danielmiessler/SecLists $_SECLISTS_DST"
+            fi
+        else
+            warn "git not installed; install git, then: git clone --depth 1 \
+https://github.com/danielmiessler/SecLists $_SECLISTS_DST"
+        fi
+    else
+        warn "SecLists skipped; later: git clone --depth 1 \
+https://github.com/danielmiessler/SecLists $_SECLISTS_DST  (on Kali: sudo apt install -y seclists)"
+    fi
 fi
 
 # ---- Assetnote wordlists (OPTIONAL, opt-in heavier second pass) -------------
@@ -251,16 +297,17 @@ for entry in "${TOOLS[@]}"; do
     #   - if a 4th 'import_mod' field is given, check by importing it (correct for
     #     pip LIBRARIES like jsbeautifier/patchright that have no CLI on PATH), else
     #   - fall back to locating the CLI binary in the project venv.
-    # NOTE: use `uv run --project .` (the PROJECT env, where `uv pip install` put
-    # it), NOT `--no-project`, which resolves a different environment and is what
-    # caused the false "installed but still reported missing" warnings.
+    # NOTE: there is no pyproject.toml, so `uv run --project .` would error. We
+    # are still inside the activated venv, so `uv run --active` resolves the
+    # exact environment `uv pip install` wrote to. (Plain `uv run` would miss it:
+    # uv only auto-discovers a venv named `.venv`, and ours is $VENV_NAME.)
     if [[ "$method" == uv\ pip\ install* ]]; then
         if [ -n "$import_mod" ]; then
-            if uv run --project . python -c "import $import_mod" >/dev/null 2>&1; then
+            if uv run --active python -c "import $import_mod" >/dev/null 2>&1; then
                 ok "$name (in uv venv)"
                 continue
             fi
-        elif uv run --project . which "$bin" >/dev/null 2>&1; then
+        elif uv run --active which "$bin" >/dev/null 2>&1; then
             ok "$name (in uv venv)"
             continue
         fi
@@ -298,6 +345,48 @@ else
     fi
 fi
 
+# feroxbuster, special: there is NO official Debian/Ubuntu apt repo (the apt
+# package is Kali-only), so use the project's install-nix.sh into ~/.local/bin
+# (already on nigredo's PATH), no sudo needed.
+_FEROX_URL="https://raw.githubusercontent.com/epi052/feroxbuster/main/install-nix.sh"
+if command -v feroxbuster >/dev/null 2>&1; then
+    ok "feroxbuster"
+else
+    miss "feroxbuster  →  install-nix.sh into ~/.local/bin"
+    if ask "install feroxbuster (install-nix.sh -> ~/.local/bin) now?"; then
+        mkdir -p "$HOME/.local/bin"
+        if curl -sL "$_FEROX_URL" | bash -s "$HOME/.local/bin"; then
+            ok "feroxbuster installed (~/.local/bin)"
+        else
+            warn "feroxbuster install failed; manual: curl -sL $_FEROX_URL | bash -s \$HOME/.local/bin"
+            STILL_MISSING+=("feroxbuster")
+        fi
+    else
+        STILL_MISSING+=("feroxbuster")
+    fi
+fi
+
+# trufflehog, special: `go install ...@latest` is NOT supported (the project's
+# README documents only the install script; the module has replace directives).
+# Use the official scripts/install.sh into ~/.local/bin, no sudo.
+_TRUFFLE_URL="https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh"
+if command -v trufflehog >/dev/null 2>&1; then
+    ok "trufflehog"
+else
+    miss "trufflehog  →  scripts/install.sh into ~/.local/bin"
+    if ask "install trufflehog (official install.sh -> ~/.local/bin) now?"; then
+        mkdir -p "$HOME/.local/bin"
+        if curl -sSfL "$_TRUFFLE_URL" | sh -s -- -b "$HOME/.local/bin"; then
+            ok "trufflehog installed (~/.local/bin)"
+        else
+            warn "trufflehog install failed; manual: curl -sSfL $_TRUFFLE_URL | sh -s -- -b \$HOME/.local/bin"
+            STILL_MISSING+=("trufflehog")
+        fi
+    else
+        STILL_MISSING+=("trufflehog")
+    fi
+fi
+
 # FunnelWeb.py is BUNDLED with nigredo (ships in the package). cloud_enum is
 # a standard installable tool (pip/apt). PartyOn.py is fetched from GitHub below
 # and dropped at the tool root, where nigredo resolves it (like FunnelWeb.py).
@@ -306,9 +395,28 @@ if [ -f "FunnelWeb.py" ]; then ok "FunnelWeb.py (bundled)"; else
     warn "FunnelWeb.py missing from package, fetch it from \
 https://github.com/FulcanelliR/FunnelWeb (git clone, or download FunnelWeb.py \
 plus its companion modules into this directory)"; fi
+_CLOUDENUM_REPO="git+https://github.com/initstring/cloud_enum"
 if command -v cloud_enum >/dev/null 2>&1 || command -v cloud-enum >/dev/null 2>&1 \
-        || [ -f "cloud_enum.py" ]; then ok "cloud_enum"; else
-    warn "cloud_enum not found, install it (pip install cloud_enum / apt)"; fi
+        || [ -f "cloud_enum.py" ]; then
+    ok "cloud_enum"
+elif command -v uv >/dev/null 2>&1; then
+    # NOT on PyPI (the `cloud_enum`/`cloud-enum` names are a quarantined
+    # placeholder), and not in apt. The maintained repo is uv-based, so install
+    # it as a uv tool (lands a `cloud_enum` entry point on ~/.local/bin).
+    miss "cloud_enum  →  uv tool install $_CLOUDENUM_REPO"
+    if ask "install cloud_enum from GitHub (uv tool install) now?"; then
+        if uv tool install "$_CLOUDENUM_REPO" >/dev/null 2>&1; then
+            ok "cloud_enum installed (uv tool, on ~/.local/bin)"
+        else
+            warn "cloud_enum install failed; manual: uv tool install $_CLOUDENUM_REPO"
+        fi
+    else
+        warn "cloud_enum skipped; install later: uv tool install $_CLOUDENUM_REPO"
+    fi
+else
+    warn "cloud_enum not found. It is NOT on PyPI/apt (the pip name is a \
+quarantined placeholder). Install uv, then: uv tool install $_CLOUDENUM_REPO"
+fi
 if [ -f "PartyOn.py" ]; then
     ok "PartyOn.py (at tool root)"
 else
@@ -410,6 +518,12 @@ if [ "${#STILL_MISSING[@]}" -eq 0 ]; then
 else
     warn "still missing: ${STILL_MISSING[*]}"
 fi
+if [ "${#SUDO_NOTES[@]}" -gt 0 ]; then
+    echo
+    warn "No terminal to answer a sudo password prompt, so these privileged steps \
+were SKIPPED. Run them yourself (copy-paste), then re-run ./setup.sh if needed:"
+    for _c in "${SUDO_NOTES[@]}"; do echo "      $_c"; done
+fi
 echo
 say "Next:  ./nigredo.sh init"
 
@@ -421,7 +535,7 @@ say "Next:  ./nigredo.sh init"
 # THIS venv (and as your user, so `go install` lands in ~/go/bin, not /root):
 #
 #     ./nigredo.sh tools
-#     # (wraps: uv run python run.py install-missing)
+#     # (wraps: uv run --active python run.py install-missing)
 #
 echo ""
 echo "[setup] For external tools, run:  ./nigredo.sh tools"

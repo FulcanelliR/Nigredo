@@ -36,7 +36,6 @@ class ReconConfig:
     grayhat_file_prompt_threshold: int = 500
     run_shodan: bool = True
     shodan_api_key: str = ""
-    cvemap_api_key: str = ""
     shodan_use_host_lookup: bool = False
     shodan_ondemand_scan: bool = False
     shodan_host_lookup_cap: int = 50
@@ -125,7 +124,6 @@ class ReconConfig:
         self.snov_client_secret = os.getenv("SNOV_CLIENT_SECRET", self.snov_client_secret)
         self.grayhat_api_key = os.getenv("GRAYHAT_API_KEY", self.grayhat_api_key)
         self.shodan_api_key = os.getenv("SHODAN_API_KEY", self.shodan_api_key)
-        self.cvemap_api_key = os.getenv("PDCP_API_KEY", self.cvemap_api_key)
         self.github_token = os.getenv("GITHUB_TOKEN", self.github_token)
         self.dehashed_api_key = os.getenv("DEHASHED_API_KEY", self.dehashed_api_key)
 
@@ -165,7 +163,6 @@ class ReconConfig:
                 "snov_client_secret": "SNOV_CLIENT_SECRET",
                 "grayhat_api_key": "GRAYHAT_API_KEY",
                 "shodan_api_key": "SHODAN_API_KEY",
-                "cvemap_api_key": "PDCP_API_KEY",
                 "github_token": "GITHUB_TOKEN",
                 "dehashed_api_key": "DEHASHED_API_KEY",
             }

@@ -752,11 +752,25 @@ def run_pipeline(ns):
     run_gate = not getattr(ns, "no_scope_check", False)
     in_scope_fqdns, out_of_scope, unresolved_fqdns, lookup_failed = build_baseline_urls(
         fqdns, run_gate, ns.jobs, ipset=set(ips))
-    held_back = sorted(set(unresolved_fqdns) | {n for n, _ in out_of_scope})
+    # W1 fix: fold in the correlation-stage out-of-scope/unresolved subs (counted
+    # in the print above but previously written to NO file). The scope-gate stage
+    # (build_baseline_urls) never sees those names, so without this they vanish
+    # silently, breaking the "nothing disappears silently" contract. Dedup
+    # out-of-scope by name; first IPs win.
+    oos_by_name = {}
+    for name, recs in out_of_scope:
+        oos_by_name.setdefault(name, list(recs))
+    corr_unresolved = []
+    for kind, name, recs in unmatched:
+        if kind == "out-of-scope":
+            oos_by_name.setdefault(name, list(recs))
+        else:
+            corr_unresolved.append(name)
+    held_back = sorted(set(unresolved_fqdns) | set(corr_unresolved) | set(oos_by_name))
     write_lines(out("unresolved"), held_back)
     with open(out("out_of_scope"), "w") as fh:
-        for name, recs in out_of_scope:
-            fh.write(f"{name}\t{','.join(recs)}\n")
+        for name in sorted(oos_by_name):
+            fh.write(f"{name}\t{','.join(oos_by_name[name])}\n")
     write_lines(out("lookup_failed"), sorted(lookup_failed))
     if run_gate:
         print(f"scope gate: {len(in_scope_fqdns)} FQDNs in scope "

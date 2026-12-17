@@ -184,6 +184,10 @@ def _run_discovery_prepass(args, client_name, domains) -> None:
         return
     try:
         cfg = Config.load(args.config)
+        # Interactive engagement path: targets.txt is BOTH the scan list and the
+        # authorization allowlist (scope == targets). There is no separate
+        # scope.txt gate here, so you can only scan what is in targets.txt. The
+        # config `run`/`campaign` path keeps scope.txt distinct; see README 11.
         cfg.targets_file = "targets.txt"
         cfg.scope_file = "targets.txt"
         cfg.engagement_name = client_name
@@ -315,6 +319,9 @@ def _run_phase0(args, client_name, domains=None) -> bool:
     print("=" * 60)
     try:
         cfg = Config.load(args.config)
+        # Per-client campaign scan: the client's targets file is BOTH the scan
+        # list and the authorization allowlist (scope == targets); no separate
+        # scope.txt gate in this path. See README section 11.
         _tgt = getattr(args, "_scan_targets_file", None) or "targets.txt"
         cfg.scope_file = _tgt
         cfg.targets_file = _tgt

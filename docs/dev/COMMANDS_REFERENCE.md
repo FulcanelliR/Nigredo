@@ -80,8 +80,8 @@ dnstwist --registered --format json <--whois> <--nameservers NS> \
 # httpx liveness (host validation)                       [host_validation.py:414]
 httpx -l <list> -json -silent -nc <-rate-limit N> <...>
 
-# cvemap  (CVE lookup per product)                       [cvemap_tool.py:186]
-cvemap -product <product> -json -silent
+# cvemap stage: vulnx CVE lookup per product             [cvemap_tool.py]
+vulnx search --product <product> --json
 
 # cloud_enum  (bucket/blob enum)                          [cloud_enum.py:126]
 python <cloud_enum.py> -k <keyword> -l <logfile> <-qs> <-m MUTATIONS -b MUTATIONS> <extra>

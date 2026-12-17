@@ -59,6 +59,21 @@ class ScopeGuard:
     def _is_ip_in_scope(self, ip: ipaddress._BaseAddress) -> bool:
         return any(ip in net for net in self._networks)
 
+    def has_ip_rules(self) -> bool:
+        """True if the scope defines any IP/CIDR rule (not just hostnames)."""
+        return bool(self._networks)
+
+    def ip_in_scope(self, ip: str) -> bool:
+        """True if a concrete IP string falls inside an authorized IP/CIDR rule.
+        False for a non-IP string. This does NOT authorize a target by itself
+        (hostname scope is intentionally IP-independent, see module docstring);
+        callers use it only to tell whether a hostname resolves into the IP
+        scope before actively scanning it."""
+        try:
+            return self._is_ip_in_scope(ipaddress.ip_address(ip.strip()))
+        except ValueError:
+            return False
+
     def _is_host_in_scope(self, host: str) -> bool:
         if host in self._exact_hosts:
             return True

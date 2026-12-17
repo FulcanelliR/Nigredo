@@ -126,9 +126,10 @@ chmod +x nigredo.sh   # once, after unzipping (zip drops the +x bit)
    `xvfb` (for an invisible `--stealth` display).
 4. Checks every external tool and, for each missing one, **offers to run its install command**
    (`[Y/n]` per tool). Flags: `--yes`/`-y` auto-accepts; `--check-only` reports without installing.
-5. Fetches the bundled script tools: **FunnelWeb.py** (ships in the package), **cloud_enum**,
-   and **PartyOn** (git-cloned from GitHub, dropped at the tool root, and patched to read the
-   DeHashed key from the environment).
+5. Sets up the script tools: **FunnelWeb.py** (ships in the package) and **PartyOn** (git-cloned
+   from GitHub, dropped at the tool root, and patched to read the DeHashed key from the
+   environment). **cloud_enum** is offered as a `uv tool install` from its GitHub repo (it is not
+   on PyPI, the package name there is a quarantined placeholder, and not in apt outside Kali).
 6. Offers to grant nmap the `cap_net_raw` capability so the whole pipeline runs as your normal
    user (see §18 for the full rationale and the exact grant).
 
@@ -292,7 +293,6 @@ uncapped; a credit ledger tracks and reports API spend regardless.
 | `SNOV_CLIENT_ID` / `SNOV_CLIENT_SECRET` |, | SnovFall (Snov.io) |
 | `GRAYHAT_API_KEY` | `grayhat_api_key` | buckets (GrayHatWarfare) |
 | `SHODAN_API_KEY` | `shodan_api_key` | Shodan host lookup / on-demand scan (InternetDB is free, no key) |
-| `PDCP_API_KEY` | `cvemap_api_key` | cvemap (ProjectDiscovery Cloud; relieves rate limits) |
 | `GITHUB_TOKEN` | `github_token` | trufflehog, gitleaks |
 | `DEHASHED_API_KEY` | `dehashed_api_key` | PartyOn (DeHashed) |
 
@@ -305,7 +305,7 @@ the provider's current plan.
 | Provider | Unlocks | Get it at | Cost (as of Dec 2026) |
 |---|---|---|---|
 | GitHub PAT | trufflehog/gitleaks org scanning + higher rate limits | github.com/settings/tokens | **Free** |
-| ProjectDiscovery Cloud (PDCP) | cvemap without aggressive throttling; Chaos subdomain data | cloud.projectdiscovery.io → Profile → API Key | **Free** |
+| ProjectDiscovery Cloud (PDCP) | Chaos subdomain data (subfinder passive source); the CVE stage uses keyless vulnx and needs no key | cloud.projectdiscovery.io → Profile → API Key | **Free** |
 | Shodan | host lookups + on-demand scans (InternetDB needs no key) | account.shodan.io/register | Free tier; optional **one-time** Membership upgrade |
 | SerpAPI | Google dorking (fileenum) + LinkedIn email enum (LinkThief) | serpapi.com/pricing | Free tier available; paid plans billed **monthly** |
 | Snov.io | domain email enumeration | snov.io/pricing | Free trial plan (recurring credits); paid plans billed **monthly** (3-/12-month options cost less) |
@@ -388,9 +388,13 @@ nigredo has **two independent engines** with a hard boundary between them:
 an IP and handed to the scan/fuzz side, the scan engine is constructed with
 `correlate_domains=[]`, so a recon domain never becomes a scanned host on its own. The division
 is by **source** (recon domains vs. `targets.txt`), *not* by IP-vs-hostname: a hostname you
-deliberately place in `targets.txt` **is** scanned. Every active target is additionally checked
-against `scope.txt` (the authorization allowlist, enforced by `ScopeGuard` in `scope.py`) before
-nmap runs; an out-of-scope target halts the run with a `ScopeViolation`.
+deliberately place in `targets.txt` **is** scanned. Every active target is checked against the
+authorization allowlist, enforced by `ScopeGuard` in `scope.py`, before nmap runs; an out-of-scope
+target halts the run with a `ScopeViolation`. Which file is that allowlist depends on the entry
+point: the config `run` / `campaign` path keeps `scope.txt` as a distinct allowlist checked on top
+of `targets.txt`, while the interactive `start` / `engagement` path (and each campaign client) uses
+`targets.txt` as both the scan list and the allowlist (scope == targets), so there is no separate
+`scope.txt` gate in that path. Either way you can only scan what is in `targets.txt`.
 
 ---
 
@@ -532,7 +536,7 @@ The web fuzzers run off **one** list, authored by **WebGet** (`host_validation.p
 
 | Tool | Purpose |
 |---|---|
-| cvemap | maps discovered technology/versions to CVEs |
+| cvemap | maps discovered technology/versions to CVEs (via keyless ProjectDiscovery vulnx) |
 | cache | looks up public PoCs for those CVEs (records URLs only) |
 
 ### Scan engine, Phase 0

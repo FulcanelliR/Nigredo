@@ -113,15 +113,18 @@ DEHASHED_API_KEY (PartyOn prompts and offers to save on first run if unset).
 
 ## The uv details (what the launcher does under the hood)
 
-Deps live in a uv venv, so the launcher runs through uv, as your user:
+Deps live in a uv venv named `nigredo-venv`. `uv run` only auto-discovers a
+`.venv`, so the launcher first activates `nigredo-venv`, then runs through uv
+with `--active` (prefer the active venv), as your user:
 
 ```bash
-uv run python run.py engagement-init
-uv run python run.py engagement
-uv run python -m prima_materia.adjudicator --folder <path>
+source nigredo-venv/bin/activate
+uv run --active python run.py engagement-init
+uv run --active python run.py engagement
+uv run --active python -m prima_materia.adjudicator --folder <path>
 ```
 
-`nigredo.sh` runs exactly these for you.
+`nigredo.sh` does the activation and runs exactly these for you.
 
 ### If you use the sudo fallback: making `sudo uv` work (secure_path)
 
@@ -129,7 +132,8 @@ Only relevant when you deliberately run under sudo. Kali's sudo uses a locked
 `secure_path` that ignores your user dirs, so `sudo uv` may say "command not
 found" even when uv is installed. Two fixes:
 
-- **Full path:** `sudo /home/<user>/.local/bin/uv run python run.py ...`
+- **Full path:** `sudo /home/<user>/.local/bin/uv run --active python run.py ...`
+  (with `nigredo-venv` activated)
 - **Permanent (on a pentest VM):** symlink uv into `/usr/local/bin`
   (`sudo ln -s $(which uv) /usr/local/bin/uv`), then add `:/usr/local/bin` to the
   `secure_path=` line via `sudo visudo`. On a single-user/disposable pentest VM

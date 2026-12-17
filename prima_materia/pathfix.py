@@ -107,7 +107,17 @@ def repair_path(verbose: bool = True) -> list[str]:
     added: list[str] = []
 
     for d in _candidate_dirs():
-        if d and d not in have and Path(d).is_dir():
+        if not d or d in have:
+            continue
+        try:
+            is_dir = Path(d).is_dir()
+        except OSError:
+            # e.g. /root/go/bin is unstattable when we run as a normal user
+            # (/root is mode 700); pathlib re-raises EACCES rather than
+            # returning False, so treat an unreadable candidate as absent
+            # instead of crashing the whole run.
+            is_dir = False
+        if is_dir:
             parts.insert(0, d)
             have.add(d)
             added.append(d)

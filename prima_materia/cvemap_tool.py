@@ -1,17 +1,19 @@
-"""cvemap_tool.py, CVE enrichment for discovered technologies (ProjectDiscovery cvemap).
+"""cvemap_tool.py, CVE enrichment for discovered technologies (ProjectDiscovery vulnx).
 
 The "new rock to look under": after web_discovery (httpx -tech-detect) and shodan
 (CPEs) identify what software the target runs, we feed that unique technology list
-to ProjectDiscovery's `cvemap` to surface known CVEs, with EPSS score, CISA-KEV
+to ProjectDiscovery's `vulnx` to surface known CVEs, with EPSS score, CISA-KEV
 status, and public-PoC / nuclei-template availability per CVE.
 
-Passive: cvemap queries CVE databases (NVD/CISA/etc.), NOT the target. It's a
-lookup against what we already fingerprinted, so it adds no target traffic.
+Passive: vulnx queries CVE databases (SecurityContext/NVD/CISA/etc.), NOT the
+target. It's a lookup against what we already fingerprinted, so it adds no
+target traffic.
 
-  cvemap -product <name> -json          (per discovered product)
+  vulnx search --product <name> --json  (per discovered product)
 
-Requires the `cvemap` binary (go install github.com/projectdiscovery/cvemap/...).
-Graceful skip if absent.
+Requires the `vulnx` binary
+(go install github.com/projectdiscovery/vulnx/v2/cmd/vulnx@latest).
+vulnx v2 needs no API key (anonymous, rate-limited per IP). Graceful skip if absent.
 """
 from __future__ import annotations
 
@@ -25,11 +27,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 def cvemap_available() -> bool:
-    return shutil.which("cvemap") is not None
+    return shutil.which("vulnx") is not None
 
 _SKIP_TECH = {
     "html", "css", "javascript", "json", "xml", "http", "https", "html5",
     "gzip", "chunked", "utf-8", "cloudflare", "amazon", "google", "font",
+    "cpe",
 }
 
 @dataclass
@@ -71,12 +74,49 @@ def _clean_products(techs: list[str]) -> list[str]:
             out.append(name)
     return out
 
+def _parse_cpe(cpe: str) -> tuple[str, str, str] | None:
+    """Parse a CPE 2.2 (cpe:/a:vendor:product:version) or CPE 2.3
+    (cpe:2.3:a:vendor:product:version:...) URI into (vendor, product, version).
+    Returns None if the string is not a CPE. A '*' or '-' version becomes ''."""
+    s = cpe.strip()
+    low = s.lower()
+    if low.startswith("cpe:2.3:"):
+        parts = s.split(":")
+        if len(parts) < 5:
+            return None
+        vendor, product = parts[3], parts[4]
+        version = parts[5] if len(parts) >= 6 else ""
+    elif low.startswith("cpe:/"):
+        parts = s[5:].split(":")
+        if len(parts) < 3:
+            return None
+        vendor, product = parts[1], parts[2]
+        version = parts[3] if len(parts) >= 4 else ""
+    else:
+        return None
+    if version in ("*", "-"):
+        version = ""
+    return vendor, product, version
+
+def _cpe_query(vendor: str, product: str) -> str:
+    """Build a vulnx --product query from a CPE vendor/product pair. Returns
+    'vendor:product', or just 'product' when the vendor is generic noise
+    (cloudflare/amazon/...), or '' when the product itself is noise."""
+    v = re.sub(r"[^a-z0-9._-]", "", vendor.strip().lower())
+    p = re.sub(r"[^a-z0-9._-]", "", product.strip().lower())
+    if not p or p in _SKIP_TECH or len(p) < 2:
+        return ""
+    if v and v not in _SKIP_TECH and len(v) >= 2:
+        return f"{v}:{p}"
+    return p
+
 def collect_technologies(outdir: Path) -> list[str]:
     """Gather the unique technology list from httpx tech-detect + shodan CPEs +
     FunnelWeb's crawl (server/CDN/framework signals). FunnelWeb crawls the live
     app and detects infrastructure/tech its passive fingerprint misses, so its
     findings are a real third source of products to CVE-map."""
-    techs: list[str] = []
+    raw_techs: list[str] = []     # free-form names, normalized by _clean_products
+    cpe_queries: list[str] = []   # vendor:product parsed from CPEs, already clean
 
     try:
         from .web_discovery import parse_httpx
@@ -84,7 +124,7 @@ def collect_technologies(outdir: Path) -> list[str]:
             tv = row.get("tech") or ""
             for t in re.split(r"[,;]", tv):
                 if t.strip():
-                    techs.append(t.strip())
+                    raw_techs.append(t.strip())
     except Exception:  # noqa: BLE001
         pass
 
@@ -96,17 +136,27 @@ def collect_technologies(outdir: Path) -> list[str]:
                     cpev = row.get("CPEs") or row.get("cpes") or ""
                     for cpe in re.split(r"[,;]", cpev):
                         cpe = cpe.strip()
-                        m = re.match(r"cpe:2\.3:[aho]:[^:]+:([^:]+):", cpe)
-                        if m:
-                            techs.append(m.group(1))
+                        parsed = _parse_cpe(cpe)
+                        if parsed:
+                            q = _cpe_query(parsed[0], parsed[1])
+                            if q:
+                                cpe_queries.append(q)
                         elif cpe:
-                            techs.append(cpe)
+                            raw_techs.append(cpe)
         except OSError:
             pass
 
-    techs += collect_funnelweb_technologies(outdir)
+    raw_techs += collect_funnelweb_technologies(outdir)
 
-    return _clean_products(techs)
+    # CPE-derived vendor:product queries are the most precise, so list them
+    # first; dedupe against the normalized free-form names.
+    seen: set[str] = set()
+    out: list[str] = []
+    for q in cpe_queries + _clean_products(raw_techs):
+        if q and q not in seen:
+            seen.add(q)
+            out.append(q)
+    return out
 
 _FW_TECH_CATEGORIES = {
     "technology", "technologies", "tech", "server", "cdn", "framework",
@@ -156,22 +206,15 @@ def collect_funnelweb_technologies(outdir: Path) -> list[str]:
             pass
     return found
 
-def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEHit]:
-    """Query cvemap for one product, return parsed CVE hits.
+def run_product(product: str, timeout: int = 60) -> list[CVEHit]:
+    """Query vulnx for one product, return parsed CVE hits.
 
-    api_key: a ProjectDiscovery PDCP key. When set it is passed via the PDCP_API_KEY
-    env var so cvemap runs AUTHENTICATED (much higher CVE-API rate limit). Blank =
-    free/anonymous tier (works, but ProjectDiscovery throttles it, that's why the
-    stage crawls without a key)."""
-    import os as _os
-    cmd = ["cvemap", "-product", product, "-json", "-silent"]
-    env = None
-    if api_key:
-        env = dict(_os.environ)
-        env["PDCP_API_KEY"] = api_key
+    vulnx v2 needs no API key: it queries ProjectDiscovery's SecurityContext
+    anonymously (rate-limited per IP; vulnx waits out a short rate limit itself)."""
+    cmd = ["vulnx", "search", "--product", product, "--json"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                              timeout=timeout, env=env)
+                              timeout=timeout)
     except subprocess.TimeoutExpired:
         print(f"[cvemap] {product}: timed out")
         return []
@@ -201,18 +244,26 @@ def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEH
     for rec in records:
         if not isinstance(rec, dict):
             continue
-        cve_id = rec.get("cve_id") or rec.get("id") or ""
+        # vulnx may rename fields on output vs the SecurityContext backend; the
+        # README documents neither the exact output keys, so accept both sets.
+        cve_id = rec.get("cve") or rec.get("cve_id") or rec.get("id") or ""
         if not cve_id:
             continue
         sev = (rec.get("severity") or rec.get("cvss_severity") or "").upper()
         cvss = str(rec.get("cvss_score") or rec.get("cvss") or "")
-        epss_obj = rec.get("epss") or {}
-        epss = str(epss_obj.get("epss_score") if isinstance(epss_obj, dict) else epss_obj or "")
-        is_kev = bool(rec.get("is_kev") or (rec.get("kev") or {}))
-        poc = rec.get("poc") or rec.get("pocs") or []
-        has_poc = bool(poc)
-        tmpl = rec.get("is_template") or rec.get("nuclei_template") or rec.get("is_nuclei")
-        has_template = bool(tmpl)
+        epss_obj = rec.get("epss")
+        if isinstance(epss_obj, dict):
+            epss = str(epss_obj.get("epss_score") or epss_obj.get("score") or "")
+        else:
+            epss = str(rec.get("epss_score") or epss_obj or "")
+        excl = rec.get("exploitation")
+        excl = excl if isinstance(excl, dict) else {}
+        is_kev = bool(rec.get("is_kev") or rec.get("is_vkev")
+                      or excl.get("known_exploited") or (rec.get("kev") or {}))
+        has_poc = bool(rec.get("is_poc") or excl.get("public_exploit")
+                       or rec.get("poc") or rec.get("pocs"))
+        has_template = bool(rec.get("is_template") or rec.get("nuclei_template")
+                            or rec.get("is_nuclei") or excl.get("nuclei_template"))
         desc = rec.get("cve_description") or rec.get("description") or ""
         hits.append(CVEHit(product=product, cve_id=cve_id, severity=sev,
                            cvss=cvss, epss=epss, is_kev=is_kev, has_poc=has_poc,
@@ -220,17 +271,13 @@ def run_product(product: str, timeout: int = 60, api_key: str = "") -> list[CVEH
     return hits
 
 def process(outdir: Path, command_log: Path, max_products: int = 40,
-            dry_run: bool = False, api_key: str = "") -> list[CVEHit]:
-    """Full pass: collect discovered tech -> cvemap each -> write findings CSV.
-    Returns all CVE hits (empty if cvemap missing or no tech found).
-
-    api_key: optional ProjectDiscovery PDCP key. With it, cvemap runs authenticated
-    (higher rate limit); without it, the free/anonymous tier is used (slower, PD
-    throttles it)."""
+            dry_run: bool = False) -> list[CVEHit]:
+    """Full pass: collect discovered tech -> vulnx each -> write findings CSV.
+    Returns all CVE hits (empty if vulnx missing or no tech found)."""
     outdir = Path(outdir)
     if not cvemap_available():
-        print("[cvemap] not installed, skipping tech CVE lookup "
-              "(go install github.com/projectdiscovery/cvemap/cmd/cvemap@latest)")
+        print("[cvemap] vulnx not installed, skipping tech CVE lookup "
+              "(go install github.com/projectdiscovery/vulnx/v2/cmd/vulnx@latest)")
         return []
 
     products = collect_technologies(outdir)
@@ -239,22 +286,20 @@ def process(outdir: Path, command_log: Path, max_products: int = 40,
               "or shodan CPEs first)")
         return []
     products = products[:max_products]
-    _tier = "authenticated (PDCP key)" if api_key else ("free/anonymous tier, "
-            "ProjectDiscovery rate-limits this, so it can be slow; add a free PDCP "
-            "key to speed it up")
     print(f"[cvemap] looking up CVEs for {len(products)} discovered tech "
-          f"[{_tier}]: {', '.join(products[:10])}{'...' if len(products) > 10 else ''}")
+          f"(vulnx, anonymous): {', '.join(products[:10])}"
+          f"{'...' if len(products) > 10 else ''}")
 
     with open(command_log, "a") as log:
         log.write(f"# cvemap over {len(products)} discovered products\n")
     if dry_run:
         for p in products:
-            print(f"[dry-run] cvemap -product {p} -json")
+            print(f"[dry-run] vulnx search --product {p} --json")
         return []
 
     all_hits: list[CVEHit] = []
     for prod in products:
-        hits = run_product(prod, api_key=api_key)
+        hits = run_product(prod)
         if hits:
             all_hits.extend(hits)
             kev = sum(1 for h in hits if h.is_kev)

@@ -25,7 +25,8 @@ class RunMetrics:
     PROGRESS_STEPS = ["nmap", "httpx", "katana", "gau", "nuclei", "ffuf",
                       "feroxbuster", "nomore403", "testssl", "sns", "sshaudit"]
 
-    def __init__(self, outdir=None):
+    def __init__(self, outdir=None, dry_run: bool = False):
+        self.dry_run = dry_run
         self.matrix: dict[str, dict[str, str]] = {}
         self.remarks: dict[str, list[str]] = {}
         self.timing: dict[str, float] = {}
@@ -37,7 +38,7 @@ class RunMetrics:
         self._current: str | None = None
 
     def _write_progress(self, completed: bool = False) -> None:
-        if not self.outdir:
+        if not self.outdir or self.dry_run:
             return
         try:
             import json

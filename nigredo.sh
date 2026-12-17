@@ -5,8 +5,8 @@
 # Wraps the run command so you don't have to type the uv incantation by hand.
 # It does exactly this, nothing hidden:
 #
-#     uv run python run.py <subcommand>
-#     uv run python -m prima_materia.adjudicator <args>
+#     uv run --active python run.py <subcommand>
+#     uv run --active python -m prima_materia.adjudicator <args>
 #
 # nigredo runs as a NORMAL USER, no sudo. Raw nmap scans work because setup.sh
 # grants nmap the cap_net_raw capability (see ./setup.sh). Running as the user
@@ -27,6 +27,20 @@ set -euo pipefail
 
 # run from the tool's own directory, wherever it was invoked from
 cd "$(dirname "$(readlink -f "$0")")"
+
+# Activate the venv setup.sh created. `uv run` only auto-discovers a venv named
+# `.venv`; ours is nigredo-venv (and there is no pyproject.toml for uv to bind a
+# project env to), so without this `uv run` would fall back to the system
+# interpreter and miss every installed dep. We activate the venv and pass
+# `uv run --active` so uv uses this exact environment.
+VENV_DIR="nigredo-venv"
+if [ -f "$VENV_DIR/bin/activate" ]; then
+    # shellcheck disable=SC1091
+    source "$VENV_DIR/bin/activate"
+else
+    echo "[nigredo] venv '$VENV_DIR' not found; run ./setup.sh first." >&2
+    exit 1
+fi
 
 usage() {
     echo "Usage: ./nigredo.sh <command> [args]"
@@ -78,11 +92,11 @@ esac
 # as root). Extra args ("$@"), e.g. the adjudicator's --folder / --audit-only , 
 # are forwarded verbatim.
 if [ "$MODE" = "module" ]; then
-    exec uv run python -m "$SUBCMD" "$@"
+    exec uv run --active python -m "$SUBCMD" "$@"
 else
     # $SUBCMD is intentionally UNQUOTED here: campaign commands set it to two
     # tokens ("campaign init") that must split into two argv words. The other
     # subcommands are single tokens with no spaces, so word-splitting is a no-op
     # for them. Extra user args ("$@") stay quoted and are forwarded verbatim.
-    exec uv run python run.py $SUBCMD "$@"
+    exec uv run --active python run.py $SUBCMD "$@"
 fi

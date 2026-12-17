@@ -39,10 +39,10 @@ TOOLS: dict[str, dict] = {
              "install": "go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest"},
     "nuclei": {"check": ("bin", "nuclei"), "kind": "go",
                "install": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"},
-    "cvemap": {"check": ("bin", "cvemap"), "kind": "go",
-               "install": "go install github.com/projectdiscovery/cvemap/cmd/cvemap@latest",
-               "note": "CVE lookup on discovered tech; may need a free PDCP key "
-                       "(run 'cvemap -auth') for full API access"},
+    "vulnx": {"check": ("bin", "vulnx"), "kind": "go",
+              "install": "go install github.com/projectdiscovery/vulnx/v2/cmd/vulnx@latest",
+              "note": "CVE lookup on discovered tech (cvemap's keyless v2 "
+                      "successor); no API key required"},
     "ffuf": {"check": ("bin", "ffuf"), "kind": "go",
              "install": "go install github.com/ffuf/ffuf/v2@latest"},
     "feroxbuster": {"check": ("bin", "feroxbuster"), "kind": "go",
@@ -284,7 +284,7 @@ def run_installer(only: list[str] | None = None) -> int:
     import sys as _sys
     print(f" pip tools install via uv into the active venv")
     print(f" (running python: {_sys.executable})")
-    print(" launch nigredo with `uv run python run.py` so deps + runtime match")
+    print(" launch nigredo with ./nigredo.sh (it activates the venv) so deps + runtime match")
     for i, t in enumerate(miss, 1):
         note = tool_note(t)
         print(f"  {i:2}. {t:14} {install_command(t)}")

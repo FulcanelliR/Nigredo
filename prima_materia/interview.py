@@ -359,11 +359,6 @@ def run_interview(cfg=None, domains=None, config_path=None) -> None:
                 "Snov.io client secret (email discovery), blank to skip", enabled("run_snov"))
     _key_prompt("grayhat_api_key", "GRAYHAT_API_KEY",
                 "GrayHatWarfare key (bucket search), blank to skip", enabled("run_buckets"))
-    _key_prompt("cvemap_api_key", "PDCP_API_KEY",
-                "ProjectDiscovery PDCP key for cvemap CVE lookup, a FREE account "
-                "raises the rate limit and makes the cvemap stage much faster; "
-                "blank = free/anonymous tier (works, just slower)",
-                enabled("run_cvemap"))
     _key_prompt("shodan_api_key", "SHODAN_API_KEY",
                 "Shodan key (host lookup + optional on-demand scan; free "
                 "InternetDB works without it), blank to skip the key-gated parts",
