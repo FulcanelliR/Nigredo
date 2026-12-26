@@ -22,6 +22,8 @@ The metadata fields kept are the ones that regularly carry useful/private intel:
 Author, Creator, CreatorTool/Producer, LastModifiedBy, Company, Created,
 Modified, plus URL/FileName/FileType/Platform for context.
 """
+# Portions adapted from SirPapiSearch (https://github.com/clayhax/SirPapiSearch)
+# Copyright (c) 2026 clayhax. MIT License, see THIRD_PARTY_LICENSES.
 from __future__ import annotations
 
 import argparse

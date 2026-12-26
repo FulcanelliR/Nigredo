@@ -681,6 +681,9 @@ nigredo is free software, licensed under the **GNU Affero General Public License
 This is a deliberate choice: the tool stays open and anyone may build on it, but nobody can take
 it closed-source, rebrand it, or claim it as theirs without honoring the license.
 
+Portions adapted from [SirPapiSearch](https://github.com/clayhax/SirPapiSearch) by clayhax,
+used under the MIT License. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
 > **Program notice** (AGPL "how to apply" stanza):
 > ```
 > nigredo, a two-engine recon and active-scan orchestrator for authorized penetration testing.

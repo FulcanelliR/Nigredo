@@ -22,6 +22,8 @@ Enumerates employee names from LinkedIn and turns them into candidate emails:
 This is discovery only: it generates candidate addresses from public LinkedIn
 result titles/URLs. It does NOT send mail or test credentials.
 """
+# Portions adapted from SirPapiSearch (https://github.com/clayhax/SirPapiSearch)
+# Copyright (c) 2026 clayhax. MIT License, see THIRD_PARTY_LICENSES.
 from __future__ import annotations
 
 import csv
