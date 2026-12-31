@@ -1,4 +1,7 @@
 # nigredo
+<p align="center">
+  <img src="Soleil_Noir.gif" alt="Soleil Noir" width="400" />
+</p>
 
 **A two-engine reconnaissance and active-scan orchestrator for authorized penetration testing.**
 
