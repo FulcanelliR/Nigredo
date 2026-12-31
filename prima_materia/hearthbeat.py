@@ -1,0 +1,116 @@
+"""Between-tool pulse that prints and logs a line at each tool boundary."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+def _fmt_dur(seconds: float) -> str:
+    """Format a duration as a short human string."""
+    if seconds < 0:
+        seconds = 0
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    m, s = divmod(int(seconds), 60)
+    if m < 60:
+        return f"{m}m{s:02d}s"
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m"
+
+class Hearthbeat:
+    """Tracks run-start + last-tool timing and emits a beat per tool boundary."""
+
+    def __init__(self, outdir: Path):
+        self.outdir = Path(outdir)
+        self.run_start = time.time()
+        self._last_tool_start = self.run_start
+        self.log_path = self.outdir / "hearthbeat.log"
+        self._last_line = ""
+        self._current_tool = ""
+        self._spacebar_thread = None
+        self._stop = False
+        try:
+            ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+            with open(self.log_path, "a") as f:
+                f.write(f"# HEARTHBEAT log, run started {ts}\n")
+        except OSError:
+            pass
+
+    def note_output(self, line: str):
+        """Record the most recent terminal output line (for the spacebar poll)."""
+        if line and line.strip():
+            self._last_line = line.strip()
+
+    def set_current_tool(self, tool: str):
+        self._current_tool = tool or ""
+
+    def start_spacebar_watch(self):
+        """Start a background thread that prints a spot-check on SPACEBAR (TTY only)."""
+        import sys
+        import threading
+        if not sys.stdin or not sys.stdin.isatty():
+            return
+        try:
+            import termios  # noqa: F401
+        except ImportError:
+            return
+
+        def _watch():
+            import select
+            import termios
+            import tty
+            fd = sys.stdin.fileno()
+            old = termios.tcgetattr(fd)
+            try:
+                tty.setcbreak(fd)
+                while not self._stop:
+                    r, _, _ = select.select([sys.stdin], [], [], 0.5)
+                    if r:
+                        ch = sys.stdin.read(1)
+                        if ch == " ":
+                            ts = time.strftime("%H:%M:%S")
+                            elapsed = _fmt_dur(time.time() - self.run_start)
+                            tool = self._current_tool or "(between tools)"
+                            print(f"\n\u2500\u2500 [spot-check {ts}] +{elapsed} | "
+                                  f"running: {tool} | last: "
+                                  f"{self._last_line or '(no output yet)'}\n",
+                                  flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                try:
+                    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        self._spacebar_thread = threading.Thread(target=_watch, daemon=True)
+        self._spacebar_thread.start()
+
+    def stop(self):
+        self._stop = True
+
+    def tool_starting(self):
+        """Call right before a tool runs, to time that tool."""
+        self._last_tool_start = time.time()
+
+    def beat(self, last_tool: str = ""):
+        """Emit one pulse at a tool boundary."""
+        now = time.time()
+        elapsed = now - self.run_start
+        tool_dur = now - self._last_tool_start
+        ts = time.strftime("%H:%M:%S")
+        if last_tool:
+            line = (f"\U0001f525 [{ts}] +{_fmt_dur(elapsed)} into run | "
+                    f"{last_tool} took {_fmt_dur(tool_dur)}")
+        else:
+            line = f"\U0001f525 [{ts}] +{_fmt_dur(elapsed)} into run"
+        try:
+            print(line)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            with open(self.log_path, "a") as f:
+                f.write(line.replace("\U0001f525", "[hearthbeat]") + "\n")
+        except OSError:
+            pass
+        self._last_tool_start = now

@@ -1,0 +1,273 @@
+"""PHP endpoint fetch, source-disclosure hunt, and save for FunnelWeb."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    import aiofiles
+except ImportError:  # pragma: no cover
+    aiofiles = None
+
+SOURCE_VARIANT_SUFFIXES = [
+    ".bak", "~", ".phps", ".txt", ".old", ".save", ".swp", ".orig", ".copy",
+    ".php.bak", ".inc",
+]
+
+PHP_SOURCE_MARKERS = (b"<?php", b"<?=")
+
+def discover_php_urls(html_content: str, base_url: str, links: list[str] | None = None) -> list[str]:
+    """Pull .php endpoints referenced by a page."""
+    found = set()
+    candidates = list(links or [])
+    if not candidates:
+        import re
+        for m in re.finditer(r'(?:href|src|action)\s*=\s*["\']([^"\']+\.php[^"\']*)["\']',
+                             html_content, re.IGNORECASE):
+            candidates.append(m.group(1))
+    from urllib.parse import urljoin
+    for c in candidates:
+        c = c.strip()
+        if not c:
+            continue
+        path = urlparse(c).path.lower()
+        if path.endswith(".php"):
+            found.add(urljoin(base_url, c))
+    return sorted(found)
+
+def _safe_php_filename(url: str) -> str:
+    p = urlparse(url)
+    name = (p.path.strip("/").replace("/", "_") or "index")
+    if p.query:
+        qh = hashlib.sha1(p.query.encode()).hexdigest()[:8]
+        name = f"{name}__{qh}"
+    name = "".join(c if (c.isalnum() or c in "._-~") else "_" for c in name)
+    return name[:180] or "index.php"
+
+@dataclass
+class PHPFile:
+    url: str
+    local_path: str = ""
+    source_path: str = ""
+    sha256: str = ""
+    bytes_len: int = 0
+    is_source: bool = False
+    is_variant: bool = False
+    referring_pages: set = field(default_factory=set)
+    error: str = ""
+
+    def as_rows(self) -> list[list[str]]:
+        note = []
+        if self.is_source:
+            note.append("PHP SOURCE DISCLOSED")
+        if self.is_variant:
+            note.append("backup/source variant")
+        return [[
+            self.url, self.local_path, "Y" if self.is_source else "",
+            "; ".join(note), self.error,
+        ]]
+
+class PHPHarvester:
+    """Fetches .php endpoints, hunts source-disclosure variants, and saves them."""
+
+    def __init__(self, output_dir: Path, rate_delay: float = 0.3,
+                 proxy: str = "", is_target_domain=None,
+                 hunt_variants: bool = True):
+        self.php_dir = Path(output_dir) / "php"
+        self.php_dir.mkdir(parents=True, exist_ok=True)
+        self.source_dir = self.php_dir / "source"
+        self.source_dir.mkdir(parents=True, exist_ok=True)
+        self.rate_delay = rate_delay
+        self.proxy = proxy
+        self.is_target_domain = is_target_domain or (lambda u: True)
+        self.hunt_variants = hunt_variants
+        self.files: dict[str, PHPFile] = {}
+        self._hashes: dict[str, str] = {}
+        self._lock = asyncio.Lock()
+
+    def note_urls(self, php_urls, referring_page: str) -> None:
+        for u in php_urls:
+            try:
+                _netloc = urlparse(u).netloc
+            except Exception:
+                _netloc = ""
+            if not self.is_target_domain(_netloc):
+                continue
+            pf = self.files.get(u)
+            if pf is None:
+                pf = PHPFile(url=u)
+                self.files[u] = pf
+            if referring_page:
+                pf.referring_pages.add(referring_page)
+
+    def _variant_urls(self, php_url: str) -> list[str]:
+        """Build the backup/source-leftover URLs to try for a given .php URL."""
+        base = php_url.split("?", 1)[0]
+        out = []
+        for suf in SOURCE_VARIANT_SUFFIXES:
+            if suf == "~":
+                out.append(base + "~")
+            elif suf == ".php.bak":
+                if base.lower().endswith(".php"):
+                    out.append(base[:-4] + ".bak")
+                else:
+                    out.append(base + ".bak")
+            else:
+                out.append(base + suf)
+        seen, uniq = set(), []
+        for u in out:
+            if u not in seen:
+                seen.add(u)
+                uniq.append(u)
+        return uniq
+
+    async def fetch_all(self, session=None) -> None:
+        """Fetch each unique .php URL and probe backup/source variants."""
+        try:
+            import aiohttp
+        except ImportError:
+            return
+        own_session = session is None
+        if own_session:
+            timeout = aiohttp.ClientTimeout(total=30)
+            session = aiohttp.ClientSession(timeout=timeout)
+        try:
+            base_urls = list(self.files.keys())
+            for url in base_urls:
+                pf = self.files[url]
+                await self._fetch_one(url, pf, session, is_variant=False)
+                if self.rate_delay:
+                    await asyncio.sleep(self.rate_delay)
+                if self.hunt_variants:
+                    for vurl in self._variant_urls(url):
+                        if vurl in self.files:
+                            continue
+                        vpf = PHPFile(url=vurl, is_variant=True)
+                        vpf.referring_pages.add(f"(variant of {url})")
+                        self.files[vurl] = vpf
+                        await self._fetch_one(vurl, vpf, session, is_variant=True)
+                        if self.rate_delay:
+                            await asyncio.sleep(self.rate_delay)
+        finally:
+            if own_session:
+                await session.close()
+
+    async def _fetch_one(self, url: str, pf: PHPFile, session, is_variant: bool) -> None:
+        try:
+            kwargs = {}
+            if self.proxy:
+                kwargs["proxy"] = self.proxy
+            async with session.get(url, **kwargs) as resp:
+                if resp.status != 200:
+                    pf.error = f"HTTP {resp.status}"
+                    return
+                body = await resp.read()
+        except asyncio.TimeoutError:
+            pf.error = "timeout"
+            return
+        except Exception as e:  # noqa: BLE001
+            pf.error = f"{e.__class__.__name__}"
+            return
+
+        if not body:
+            pf.error = "empty"
+            return
+
+        is_source = any(m in body for m in PHP_SOURCE_MARKERS)
+        pf.is_source = is_source
+
+        if not is_source:
+            pf.bytes_len = len(body)
+            return
+
+        digest = hashlib.sha256(body).hexdigest()
+        async with self._lock:
+            if digest in self._hashes:
+                twin = self.files.get(self._hashes[digest])
+                if twin and twin.local_path:
+                    pf.local_path = twin.local_path
+                    pf.source_path = twin.source_path
+                    pf.sha256 = digest
+                    pf.bytes_len = len(body)
+                    return
+            self._hashes[digest] = url
+
+        fname = _safe_php_filename(url)
+        if not fname.endswith((".php", ".phps", ".txt", ".bak", ".inc")):
+            fname += ".php"
+        path = self.php_dir / fname
+        counter = 1
+        while path.exists():
+            stem, ext = os.path.splitext(fname)
+            path = self.php_dir / f"{stem}_{counter}{ext}"
+            counter += 1
+        try:
+            if aiofiles is not None:
+                async with aiofiles.open(path, "wb") as f:
+                    await f.write(body)
+            else:
+                path.write_bytes(body)
+        except Exception as e:  # noqa: BLE001
+            pf.error = f"save failed: {e.__class__.__name__}"
+            return
+        pf.local_path = str(path)
+        pf.sha256 = digest
+        pf.bytes_len = len(body)
+
+        if is_source:
+            src_name = fname
+            if not src_name.endswith(".php"):
+                src_name += ".php"
+            spath = self.source_dir / src_name
+            c = 1
+            while spath.exists():
+                stem, ext = os.path.splitext(src_name)
+                spath = self.source_dir / f"{stem}_{c}.php"
+                c += 1
+            try:
+                spath.write_bytes(body)
+                pf.source_path = str(spath)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def source_files(self) -> list[str]:
+        """Paths of confirmed PHP-source files (semgrep's input set)."""
+        seen, out = set(), []
+        for pf in self.files.values():
+            if pf.source_path and pf.source_path not in seen:
+                seen.add(pf.source_path)
+                out.append(pf.source_path)
+        return out
+
+    def disclosed_count(self) -> int:
+        return sum(1 for pf in self.files.values() if pf.is_source)
+
+    def report_rows(self) -> list[list[str]]:
+        rows = []
+        for pf in sorted(self.files.values(), key=lambda pf: (bool(pf.error), pf.url)):
+            if pf.local_path or pf.error:
+                rows.extend(pf.as_rows())
+        return rows
+
+    def write_manifest(self) -> Path:
+        import csv
+        manifest = self.php_dir / "php_manifest.csv"
+        with open(manifest, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["PHP URL", "Local Path", "Source Path", "Is Source",
+                        "Is Variant", "SHA256", "Bytes", "Referring Pages",
+                        "Error"])
+            for pf in self.files.values():
+                if not (pf.local_path or pf.error):
+                    continue
+                w.writerow([
+                    pf.url, pf.local_path, pf.source_path,
+                    "Y" if pf.is_source else "", "Y" if pf.is_variant else "",
+                    pf.sha256, pf.bytes_len,
+                    " | ".join(sorted(pf.referring_pages)), pf.error,
+                ])
+        return manifest

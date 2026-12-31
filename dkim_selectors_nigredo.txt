@@ -1,0 +1,21 @@
+# Nigredo original DKIM selectors -- our own work, NOT from MailFail.
+# Loaded BEHIND the bundled MailFail list (dkim_selectors.txt) and de-duplicated,
+# so MailFail's list runs first and these extend it. Loader skips '#' lines.
+#
+# Klaviyo DKIM selectors, verified from Klaviyo's own help center (help.klaviyo.com):
+#   legacy static domains: kl, kl1, kl2
+#   static domains by send type: km1-km4 (marketing), kt1/kt2 (transactional),
+#   ks1/ks2 (service).
+# (Random/opaque per-domain selectors, e.g. Amazon SES, are not guessable from any
+#  list; use dkim.selectors_from_message() on a sample email to recover those.)
+kl
+kl1
+kl2
+km1
+km2
+km3
+km4
+kt1
+kt2
+ks1
+ks2

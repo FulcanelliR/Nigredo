@@ -1,0 +1,30 @@
+# Nigredo, third-party Python dependencies (pip install -r requirements.txt)
+# Install NAMES are used here; several differ from the import name (noted).
+#
+# Version floors exclude releases with known advisories (source: SecurityContext
+# index, dataset 2026-12-31). There are no upper bounds, so a fresh install still
+# pulls the newest patched release; the floor only forbids dropping below a known
+# bad version. Floors matter most on the network- and untrusted-input-facing
+# packages (requests, urllib3, aiohttp, pypdf).
+
+aiofiles
+aiohttp>=3.14.5         # 78 advisory records incl. 2026 RCE/DoS; floor = current release
+beautifulsoup4          # imports as bs4
+defusedxml
+dnspython               # imports as dns
+python-docx>=0.8.6      # imports as docx; floor clears CVE-2016-5851 (XXE)
+jsbeautifier
+python-magic            # imports as magic; needs libmagic on the system
+olefile>=0.47           # no advisories on record; consistency floor
+openpyxl>=2.4.2         # floor clears CVE-2017-5992 (XXE)
+patchright              # Playwright-based browser automation (FunnelWeb)
+pip-audit>=2.10.1       # powers the startup dependency audit (prima_materia/dep_audit.py)
+python-pptx>=1.0.2      # imports as pptx; no advisories on record; consistency floor
+psutil
+pypdf>=7.4.2            # 120 advisory records (malicious-PDF DoS); floor = current release
+PyVirtualDisplay        # imports as pyvirtualdisplay; needs Xvfb for headed stealth
+requests>=2.33.0        # floor clears CVE-2026-25645 and the pre-2.33 credential-leak CVEs
+urllib3>=2.8.0          # transitive via requests; explicit floor clears CVE-2026-97687/88/89
+serpapi                 # official SerpApi client (serpapi.Client); NOT google-search-results, which shadows it
+python-whois            # imports as whois
+wordsegment

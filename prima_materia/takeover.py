@@ -1,0 +1,160 @@
+"""Subdomain takeover detection via a dedicated nuclei takeover pass."""
+from __future__ import annotations
+
+import csv
+import glob
+import json
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+def split_subdomains_by_cname(outdir: Path) -> tuple[list[str], list[str]]:
+    """Read the subdomains raw CSVs and split into (has_cname, no_cname)."""
+    cname_subs: set[str] = set()
+    all_subs: set[str] = set()
+    for csvf in sorted(glob.glob(str(Path(outdir) / "subdomains_*.raw.csv"))):
+        try:
+            with open(csvf, newline="", encoding="utf-8", errors="replace") as f:
+                reader = csv.reader(f)
+                next(reader, None)
+                for row in reader:
+                    if len(row) < 2:
+                        continue
+                    sub, rtype = row[0].strip(), row[1].strip().upper()
+                    if not sub:
+                        continue
+                    all_subs.add(sub)
+                    if rtype == "CNAME":
+                        cname_subs.add(sub)
+        except OSError:
+            continue
+    hotlist = sorted(cname_subs)
+    remainder = sorted(all_subs - cname_subs)
+    return hotlist, remainder
+
+def _count_takeover_templates(script: str) -> int:
+    """Return how many takeover templates nuclei's tag matches, or 0."""
+    try:
+        out = subprocess.run([script, "-tags", "takeover", "-tl"],
+                             capture_output=True, text=True, errors="replace", timeout=60)
+        lines = [l for l in out.stdout.splitlines() if l.strip()]
+        return len(lines)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+
+def _write_list(subs: list[str], path: Path) -> Path:
+    Path(path).write_text("\n".join(subs) + ("\n" if subs else ""))
+    return Path(path)
+
+@dataclass
+class TakeoverFinding:
+    subdomain: str = ""
+    template: str = ""
+    service: str = ""
+    severity: str = ""
+    matched: str = ""
+
+    def as_row(self) -> list:
+        return [self.subdomain, self.service, self.template, self.severity,
+                self.matched]
+
+
+def takeover_label(severity: str) -> str:
+    """Return the report label for a takeover hit by severity."""
+    return ("Subdomain Takeover (confirmed)"
+            if (severity or "").strip().lower() in ("high", "critical")
+            else "Subdomain Takeover lead (verify manually)")
+
+def _run_pass(script: str, label: str, subs: list[str], outdir: Path,
+              command_log: Path, tmpl_count: int, rate_limit: int,
+              proxy: str, dry_run: bool) -> Path | None:
+    """Run one nuclei takeover pass over a subdomain list, with a readout."""
+    if not subs:
+        print(f"[takeover] {label} pass: 0 subdomains, skipped")
+        return None
+    est_requests = len(subs) * max(tmpl_count, 1)
+    print(f"[takeover] {label} pass: {len(subs)} subdomains | "
+          f"{tmpl_count} takeover templates | ~{est_requests:,} requests")
+
+    list_file = _write_list(subs, Path(outdir) / f"takeover_{label}_targets.txt")
+    out_json = Path(outdir) / f"takeover_{label}.json"
+    cmd = [script, "-l", str(list_file), "-tags", "takeover",
+           "-rl", str(rate_limit), "-jsonl", "-o", str(out_json), "-silent"]
+    if proxy:
+        cmd += ["-proxy", proxy]
+    with open(command_log, "a") as log:
+        log.write(" ".join(cmd) + f"   # takeover {label}\n")
+    if dry_run:
+        print(f"[dry-run] {' '.join(cmd)}")
+        return None
+    try:
+        subprocess.run(cmd, check=False)
+    except OSError as e:
+        print(f"[takeover] {label} pass failed: {e}")
+        return None
+    return out_json if out_json.is_file() else None
+
+def run_takeover(outdir: Path, command_log: Path, rate_limit: int = 3,
+                 proxy: str = "", dry_run: bool = False) -> list[Path]:
+    """Two-pass subdomain takeover detection; return the JSON result paths."""
+    script = shutil.which("nuclei")
+    if not script:
+        print("[takeover] nuclei not installed, skipping takeover pass")
+        return []
+
+    hotlist, remainder = split_subdomains_by_cname(outdir)
+    if not hotlist and not remainder:
+        print("[takeover] no subdomains found, skipping")
+        return []
+
+    tmpl_count = _count_takeover_templates(script) if not dry_run else 0
+
+    print(f"[takeover] testing ALL subdomains for takeover "
+          f"({len(hotlist)} with CNAME first, then {len(remainder)} others)")
+
+    results = []
+    r1 = _run_pass(script, "hotlist", hotlist, outdir, command_log,
+                   tmpl_count, rate_limit, proxy, dry_run)
+    if r1:
+        results.append(r1)
+    r2 = _run_pass(script, "remainder", remainder, outdir, command_log,
+                   tmpl_count, rate_limit, proxy, dry_run)
+    if r2:
+        results.append(r2)
+    return results
+
+def solve_takeover(outdir: Path) -> list[TakeoverFinding]:
+    """Parse takeover_*.json (nuclei JSONL) into findings."""
+    out: list[TakeoverFinding] = []
+    seen = set()
+    jfiles = sorted(set(glob.glob(str(Path(outdir) / "takeover_*.json")))
+                    | set(glob.glob(str(Path(outdir) / "takeover_*.jsonl"))))
+    for jf in jfiles:
+        try:
+            lines = Path(jf).read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                o = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            info = o.get("info", {}) if isinstance(o, dict) else {}
+            host = o.get("host", "") or o.get("matched-at", "") or o.get("url", "")
+            tmpl = o.get("template-id", "") or o.get("templateID", "")
+            key = (host, tmpl)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(TakeoverFinding(
+                subdomain=host,
+                template=tmpl,
+                service=info.get("name", "") if isinstance(info, dict) else "",
+                severity=(info.get("severity", "") if isinstance(info, dict) else ""),
+                matched=o.get("matched-at", "") or o.get("matched", ""),
+            ))
+    return out

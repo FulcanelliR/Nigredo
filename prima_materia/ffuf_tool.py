@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""ffuf content discovery pass before feroxbuster."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import urlparse
+
+def _fmt_elapsed(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.0f}s"
+    m, s = divmod(int(seconds), 60)
+    if m < 60:
+        return f"{m}m{s:02d}s"
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m"
+
+def _host_port_tag(url: str) -> str:
+    p = urlparse(url)
+    host = p.hostname or "host"
+    port = p.port or ("443" if p.scheme == "https" else "80")
+    return f"{host}_{port}".replace("/", "_")
+
+def _prompt_wordlist(default: str, tool: str, dry_run: bool = False) -> str:
+    """Prompt for a wordlist path, pre-filled with the configured default."""
+    if dry_run:
+        return default
+    from .aspect import is_unattended
+    if is_unattended():
+        return default if (default and Path(default).is_file()) else ""
+    while True:
+        shown = f" [{default}]" if default else ""
+        try:
+            ans = input(f"  {tool} wordlist{shown}: ").strip()
+        except EOFError:
+            ans = ""
+        path = ans or default
+        if not path:
+            print(f"    no wordlist given for {tool}")
+            try:
+                again = input("    try again? [Y/n]: ").strip().lower()
+            except EOFError:
+                again = "n"
+            if again in ("", "y", "yes"):
+                continue
+            return ""
+        if Path(path).is_file():
+            if path != default:
+                print(f"    using: {path}")
+            return path
+        print(f"    not found: {path}")
+        try:
+            again = input("    enter a different path? [Y/n]: ").strip().lower()
+        except EOFError:
+            again = "n"
+        if again in ("", "y", "yes"):
+            default = ""
+            continue
+        return ""
+
+def run_ffuf(tc, web_file: Path, outdir: Path, command_log: Path,
+             assume_yes: bool = False, dry_run: bool = False) -> Path | None:
+    """Run ffuf against each web URL and write a targeted hit list for feroxbuster."""
+    if not getattr(tc, "ffuf_enabled", True):
+        return None
+    from .apparatus import _file_has_real_targets
+    if not _file_has_real_targets(web_file):
+        print(f"[ffuf] no web targets, skipping "
+              f"(target file empty or blank-only: {web_file})")
+        return None
+    if shutil.which("ffuf") is None and not dry_run:
+        print("[ffuf] 'ffuf' not found on PATH, skipping (go install ffuf)")
+        return None
+
+    from .apparatus import _choose, _ask_text, _confirm
+    from .aspect import is_unattended, answer
+    from . import wordlist_select
+    passes: list[tuple[str, str, bool]] = []
+    if getattr(tc, "ffuf_dirs_only", True):
+        _stashed_size = answer("ffuf_wordlist_size",
+                               getattr(tc, "ffuf_wordlist_size", "m"))
+        wl = wordlist_select.conjure_size("directories", "ffuf",
+                                         default_size=_stashed_size,
+                                         dry_run=dry_run)
+        if not wl:
+            wl = tc.ffuf_wordlist
+            if not dry_run and not is_unattended():
+                print("[ffuf] SecLists raft wordlists not found at the expected "
+                      "path, choose a wordlist for ffuf directories:")
+                wl = _prompt_wordlist(wl, "ffuf directories", dry_run)
+        if not dry_run and wl and not Path(wl).is_file():
+            print(f"[ffuf] directory wordlist not found: {wl}")
+            wl = _prompt_wordlist(wl, "ffuf directories", dry_run)
+        if wl:
+            passes.append(("dirs", wl, False))
+        if not passes and not dry_run:
+            print("[ffuf] no valid wordlist, skipping")
+            return None
+        choice = "dirs-only"
+    else:
+        if is_unattended():
+            choice = answer("ffuf_mode", "w")
+        else:
+            choice = _choose(
+                "Wordlist mode?",
+                {"w": "words + extensions",
+                 "f": "files only (no extensions)",
+                 "b": "both (words+ext, then files-bare)",
+                 "c": "custom wordlist (you provide the path)",
+                 "d": "directories only (no extensions)"},
+                default="d", assume_yes=assume_yes,
+            )
+    if choice == "dirs-only":
+        pass
+    elif choice == "c":
+        if is_unattended():
+            path = answer("ffuf_custom_wordlist", "")
+        else:
+            path = _ask_text("Path to custom wordlist:", default="").strip()
+        if not path or (not Path(path).is_file() and not dry_run):
+            print(f"[ffuf] custom wordlist not found: {path or '(none)'}, skipping")
+            return None
+        use_ext = _confirm("Apply file extensions to the custom wordlist?",
+                           assume_yes=False if not assume_yes else True)
+        passes.append(("custom", path, use_ext))
+    elif choice == "d":
+        wl = tc.ffuf_wordlist
+        if not dry_run and not Path(wl).is_file():
+            wl = _prompt_wordlist(wl, "ffuf directories", dry_run)
+        if wl:
+            passes.append(("dirs", wl, False))
+    else:
+        if choice in ("w", "b"):
+            wl = tc.ffuf_words_wordlist
+            if not dry_run and not Path(wl).is_file():
+                print(f"[ffuf] words wordlist not found: {wl}")
+                wl = _prompt_wordlist(wl, "ffuf words", dry_run)
+            if wl:
+                passes.append(("words", wl, True))
+        if choice in ("f", "b"):
+            wl = tc.ffuf_files_wordlist
+            if not dry_run and not Path(wl).is_file():
+                print(f"[ffuf] files wordlist not found: {wl}")
+                wl = _prompt_wordlist(wl, "ffuf files", dry_run)
+            if wl:
+                passes.append(("files", wl, False))
+    if not passes and not dry_run:
+        print("[ffuf] no valid wordlist, skipping")
+        return None
+
+    targets = [u.strip() for u in web_file.read_text(errors="replace").splitlines() if u.strip()]
+    hits_file = outdir / "ffuf_hits.txt"
+    all_hits: list[str] = []
+
+    from . import ext_select
+    from . import scribe as _audit
+    _ext_index = ext_select.coagula_index(outdir)
+
+    print(f"[ffuf] discovery over {len(targets)} target(s), "
+          f"{len(passes)} pass(es) (auto-calibrated; 403s kept as leads)")
+
+    import time as _time
+    total = len(targets)
+    skipped_dead = []
+    rate_limited = []
+    for idx, url in enumerate(targets, 1):
+        base = url.rstrip("/")
+        fuzz_url = f"{base}/FUZZ"
+        tag = _host_port_tag(url)
+        if not dry_run:
+            live = _resolve_live_url(base)
+            if not live:
+                print(f"[ffuf] ({idx}/{total}) SKIP {url}, no response on http "
+                      f"or https (dead host or hard rate-limit); next", flush=True)
+                skipped_dead.append(url)
+                _audit.record_outcome(outdir, "ffuf", url,
+                                      "skipped (no response on http/https)")
+                continue
+            if live.rstrip("/") != base:
+                print(f"[ffuf] ({idx}/{total}) {url} answered on the other "
+                      f"scheme, fuzzing {live} instead", flush=True)
+                base = live.rstrip("/")
+                fuzz_url = f"{base}/FUZZ"
+                tag = _host_port_tag(base)
+        print(f"[ffuf] ({idx}/{total}) fuzzing {base} …", flush=True)
+        started = _time.time()
+        target_hits = 0
+
+        _wl_override = ext_select.select_wordlist(base, _ext_index, "")
+        _hv = ext_select.highvalue_file(base, _ext_index, outdir)
+        _univ = (ext_select.universal_critical_file(outdir)
+                 if getattr(tc, "universal_critical_enabled", True) else "")
+        _sig = ext_select.has_signal(base, _ext_index)
+        # opt-in candidate-gen layer: the observed-paths (BigQuery) and crawl-mined
+        # passes feroxbuster already has, now on ffuf too (closes the parity gap).
+        # Gated on the master switch so the default run is byte-identical to today.
+        _bq = _mined = ""
+        if (getattr(tc, "candidate_gen_enabled", False)
+                and getattr(tc, "candidate_feed_ffuf", True)):
+            _bq = ext_select.bq_paths_file(base, outdir)
+            _mined = ext_select.mined_paths_file(base, outdir)
+        url_passes = []
+        if _univ:
+            url_passes.append(("universal", _univ, False))
+        if _hv:
+            url_passes.append(("highvalue", _hv, False))
+            print(f"[ffuf]   {base}: + high-value paths pass ({_hv})")
+        if _bq:
+            url_passes.append(("bqpaths", _bq, False))
+            print(f"[ffuf]   {base}: + BigQuery observed-paths pass")
+        if _mined:
+            url_passes.append(("mined", _mined, False))
+            print(f"[ffuf]   {base}: + crawl-mined observed-paths pass")
+        if _wl_override:
+            for _lbl, _wl, _ux in passes:
+                url_passes.append((_lbl, _wl_override, _ux))
+            print(f"[ffuf]   {base}: tech wordlist -> {_wl_override}")
+        elif _sig or getattr(tc, "deep_raft_on_unknown", False):
+            url_passes.extend(passes)
+        else:
+            print(f"[ffuf]   {base}: no tech signal, universal/critical list only "
+                  f"(set deep_raft_on_unknown for the full raft pass)")
+        if not url_passes:
+            url_passes = passes
+
+        _any_ext = any(ux for _, _, ux in url_passes)
+        _plan_ext = (ext_select.select_extensions(base, _ext_index, tc.ffuf_extensions)
+                     if _any_ext else "none (dirs-only)")
+        _audit.record_targeting(outdir, "ffuf", base,
+                                [wl for _, wl, _ in url_passes],
+                                extensions=_plan_ext, highvalue=bool(_hv))
+
+        for label, wordlist, use_ext in url_passes:
+            raw_json = outdir / f"ffuf_{tag}_{label}.json"
+            cmd = [
+                "ffuf",
+                "-u", fuzz_url,
+                "-w", wordlist,
+                "-mc", tc.ffuf_match_codes,
+                "-ac", "-k",
+                "-t", str(tc.ffuf_threads),
+                "-rate", str(tc.ffuf_rate),
+                "-o", str(raw_json),
+                "-of", "json",
+            ]
+            if getattr(tc, "forward_proxy", ""):
+                cmd += ["-x", tc.forward_proxy]
+            if use_ext and tc.ffuf_extensions:
+                raw = ext_select.select_extensions(base, _ext_index, tc.ffuf_extensions)
+                if raw:
+                    exts = ",".join("." + e.strip().lstrip(".")
+                                    for e in raw.split(",") if e.strip())
+                    cmd += ["-e", exts]
+                    if raw != tc.ffuf_extensions:
+                        print(f"[ffuf]   ({label}) {base}: tech-targeted "
+                              f"extensions -> {exts}")
+            cmd += list(tc.ffuf_extra)
+
+            with open(command_log, "a") as log:
+                log.write(" ".join(cmd) + "\n")
+            if dry_run:
+                print(f"[dry-run] {' '.join(cmd)}")
+                continue
+            try:
+                _meter = _run_ffuf_with_meter(cmd, label, tc, target_url=base)
+                if _meter and _meter.get("ratelimited"):
+                    rate_limited.append(url)
+                    print(f"[ffuf]   ({label}) recorded for manual re-test "
+                          f"(rate-limited)")
+                    try:
+                        all_hits.extend(_extract_hits(raw_json))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    continue
+            except KeyboardInterrupt:
+                print(f"\n[ffuf] interrupted on {url}. "
+                      f"[s] skip this target  [r] retry this target  "
+                      f"[c] cancel ffuf entirely")
+                try:
+                    choice = input("choice [s/r/c]: ").strip().lower()
+                except (KeyboardInterrupt, EOFError):
+                    choice = "c"
+                if choice == "c":
+                    print("[ffuf] cancelling ffuf, moving on to the next tool")
+                    break
+                if choice == "r":
+                    print(f"[ffuf] retrying {url} …")
+                    try:
+                        _run_ffuf_with_meter(cmd, label, tc, target_url=base)
+                    except KeyboardInterrupt:
+                        print(f"[ffuf] skipping {url}")
+                        skipped_dead.append(url)
+                        continue
+                    hits = _extract_hits(raw_json)
+                    all_hits.extend(hits)
+                    continue
+                print(f"[ffuf] skipped {url}, continuing to next target")
+                skipped_dead.append(url)
+                continue
+            except subprocess.TimeoutExpired:
+                print(f"[ffuf]   ({label}) TIMED OUT, moving on")
+                continue
+            except Exception as e:  # noqa: BLE001
+                print(f"[ffuf]   ({label}) error: {e}")
+                continue
+            hits = _extract_hits(raw_json)
+            all_hits.extend(hits)
+            target_hits += len(hits)
+
+        if not dry_run:
+            elapsed = _fmt_elapsed(_time.time() - started)
+            print(f"[ffuf] ({idx}/{total}) done in {elapsed}, {target_hits} hit(s)")
+            _outcome = f"{target_hits} hit(s) in {elapsed}"
+            if url in rate_limited:
+                _outcome += " (rate-limited, recorded for manual re-test)"
+            _audit.record_outcome(outdir, "ffuf", base, _outcome)
+
+    if skipped_dead:
+        skip_file = outdir / "ffuf_skipped_dead.txt"
+        try:
+            skip_file.write_text("\n".join(skipped_dead) + "\n")
+        except OSError:
+            pass
+        print(f"[ffuf] skipped {len(skipped_dead)} unresponsive target(s) "
+              f"(see ffuf_skipped_dead.txt)")
+    if rate_limited:
+        rl_file = outdir / "ffuf_rate_limited.txt"
+        try:
+            rl_file.write_text("\n".join(rate_limited) + "\n")
+        except OSError:
+            pass
+        print(f"[ffuf] {len(rate_limited)} target(s) rate-limited & skipped for "
+              f"manual re-test (see ffuf_rate_limited.txt)")
+
+    if dry_run:
+        return hits_file
+
+    from urllib.parse import urlsplit, urlunsplit
+
+    def _one_deep(u: str) -> str:
+        """Collapse a hit to host plus its first path segment, or '' for a bare root."""
+        try:
+            parts = urlsplit(u)
+        except ValueError:
+            return u
+        segs = [s for s in parts.path.split("/") if s]
+        if len(segs) == 0:
+            return ""
+        if len(segs) == 1:
+            return u
+        new_path = "/" + segs[0]
+        return urlunsplit((parts.scheme, parts.netloc, new_path, "", ""))
+
+    seen, uniq, dropped_root = set(), [], 0
+    for h in all_hits:
+        collapsed = _one_deep(h)
+        if not collapsed:
+            dropped_root += 1
+            continue
+        if collapsed not in seen:
+            seen.add(collapsed)
+            uniq.append(collapsed)
+    hits_file.write_text("\n".join(uniq) + ("\n" if uniq else ""))
+    n_raw = len(all_hits)
+    print(f"[\u2713] ffuf: {len(uniq)} unique 1-deep path(s) from {n_raw} raw hit(s) "
+          f"-> {hits_file}  (feroxbuster recurses from here)")
+    if dropped_root:
+        print(f"    ({dropped_root} bare-root hit(s) dropped from the handoff so "
+              f"feroxbuster doesn't re-recurse the whole site from /)")
+    print(f"    (handed to feroxbuster for deep recursion)")
+    return hits_file
+
+def _playwright_loads(url: str, timeout: int = 30) -> bool | None:
+    """Return whether the URL loads in a headless browser, or None if unavailable."""
+    try:
+        from patchright.sync_api import sync_playwright, Error as _PWError, \
+            TimeoutError as _PWTimeout
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch(headless=True)
+            except Exception:  # noqa: BLE001
+                return None
+            try:
+                ctx = browser.new_context(ignore_https_errors=True)
+                page = ctx.new_page()
+                try:
+                    resp = page.goto(url, wait_until="domcontentloaded",
+                                     timeout=timeout * 1000)
+                except _PWTimeout:
+                    return None
+                except _PWError:
+                    return False
+                if resp is None:
+                    return False
+                return True
+            finally:
+                browser.close()
+    except Exception:  # noqa: BLE001
+        return None
+
+def _resolve_live_url(target_url: str, timeout: int = 10) -> str:
+    """Return a URL that responds via curl and loads in a browser, trying both schemes."""
+    import subprocess as _sp
+    from urllib.parse import urlsplit, urlunsplit
+
+    def _curl_ok(u: str) -> bool:
+        try:
+            res = _sp.run(["curl", "-s", "-k", "-o", "/dev/null", "-w",
+                           "%{http_code}", "--max-time", str(timeout), u],
+                          capture_output=True, text=True, errors="replace", timeout=timeout + 5)
+            code = (res.stdout or "").strip()
+            return bool(code) and code != "000"
+        except (OSError, _sp.TimeoutExpired):
+            return False
+
+    def _both_gates_ok(u: str) -> bool:
+        if not _curl_ok(u):
+            return False
+        loaded = _playwright_loads(u, timeout=max(timeout, 30))
+        if loaded is None:
+            return True
+        return loaded
+
+    try:
+        parts = urlsplit(target_url)
+        given = (parts.scheme or "http").lower()
+    except ValueError:
+        given = "http"
+    other = "http" if given == "https" else "https"
+
+    if _both_gates_ok(target_url):
+        return target_url
+
+    try:
+        parts = urlsplit(target_url if "://" in target_url else f"{given}://{target_url}")
+        alt = urlunsplit((other, parts.netloc or parts.path, parts.path if parts.netloc else "",
+                          parts.query, parts.fragment))
+        if not parts.netloc:
+            host = parts.path.split("/")[0]
+            rest = target_url.split(host, 1)[1] if host in target_url else ""
+            alt = f"{other}://{host}{rest}"
+        if _both_gates_ok(alt):
+            return alt
+    except ValueError:
+        pass
+    return ""
+
+def _run_ffuf_with_meter(cmd: list[str], label: str, tc,
+                         target_url: str = "") -> None:
+    """Run ffuf with a periodic progress meter and health check."""
+    grace_secs = getattr(tc, "ffuf_grace_secs", 90)
+    err_ratio_trigger = getattr(tc, "ffuf_error_ratio", 0.70)
+    err_ratio_min_reqs = getattr(tc, "ffuf_error_min_reqs", 100)
+    stall_secs = getattr(tc, "ffuf_stall_secs", 120)
+    stall_rate = getattr(tc, "ffuf_stall_rate", 1)
+    recheck_secs = getattr(tc, "ffuf_health_recheck_secs", 120)
+    rl_window = getattr(tc, "ffuf_ratelimit_window_secs", 360)
+    rl_rate = getattr(tc, "ffuf_ratelimit_rate", 10)
+    rl_err_ratio = getattr(tc, "ffuf_ratelimit_err_ratio", 0.85)
+    import subprocess as _sp
+    import threading, time as _time, re as _re
+
+    interval = getattr(tc, "ffuf_progress_interval", 30)
+    from . import vitals as resources
+    proc = _sp.Popen(cmd, stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True, errors="replace",
+                     **resources.popen_kwargs())
+    state = {"done": 0, "total": 0, "rate": "", "errors": 0, "saw_rate": False}
+    prog_re = _re.compile(r"\[(\d+)/(\d+)\].*?(\d+)\s*req/sec")
+    err_re = _re.compile(r"[Ee]rrors?:\s*(\d+)")
+    bail = {"flag": False, "reason": "", "ratelimited": False}
+
+    def _reader():
+        for line in proc.stdout:
+            m = prog_re.search(line)
+            if m:
+                state["done"] = int(m.group(1))
+                state["total"] = int(m.group(2))
+                state["rate"] = m.group(3)
+                state["saw_rate"] = True
+            em = err_re.search(line)
+            if em:
+                state["errors"] = int(em.group(1))
+
+    def _printer():
+        last = ""
+        _start = _time.time()
+        stalled_for = 0
+        last_check = 0
+        rl_samples = []
+        while proc.poll() is None:
+            elapsed = _time.time() - _start
+            total, done = state["total"], state["done"]
+            if total:
+                left = max(total - done, 0)
+                pct = done / total * 100 if total else 0
+                errs = state["errors"]
+                line = (f"[ffuf-progress] ({label}) {left:,} reqs left · "
+                        f"{pct:.0f}% · {state['rate']} req/sec"
+                        f"{f' · {errs} errors' if errs else ''}")
+                if line != last:
+                    print(line, flush=True)
+                    last = line
+            else:
+                errs = state["errors"]
+
+            try:
+                _cur_rate = int(state["rate"] or 0)
+            except (ValueError, TypeError):
+                _cur_rate = 0
+            _er = (errs / done) if done else 0.0
+            rl_samples.append((_cur_rate < rl_rate, _er, elapsed, _cur_rate))
+            rl_samples = [s for s in rl_samples if elapsed - s[2] <= rl_window]
+            _window_full = elapsed >= rl_window and rl_samples
+            if _window_full:
+                low_frac = sum(1 for s in rl_samples if s[0]) / len(rl_samples)
+                worst_err = max(s[1] for s in rl_samples)
+                stalled_zero = all(s[3] <= 0 for s in rl_samples)
+                trip_a = (low_frac >= 0.9 and worst_err >= rl_err_ratio
+                          and done >= err_ratio_min_reqs)
+                trip_b = stalled_zero and state.get("saw_rate", False)
+                if trip_a or trip_b:
+                    bail["flag"] = True
+                    bail["ratelimited"] = True
+                    if trip_b:
+                        bail["reason"] = (f"stalled at ~0 req/s for the full "
+                                          f"{rl_window}s (dead standstill / "
+                                          f"hard rate-limit)")
+                    else:
+                        bail["reason"] = (f"rate-limited: <{rl_rate} req/s for "
+                                          f"{low_frac*100:.0f}% of {rl_window}s, "
+                                          f"errors {worst_err*100:.0f}%")
+                    print(f"[ffuf]   ({label}) *** {bail['reason']}, "
+                          f"skipping this target for manual re-test ***",
+                          flush=True)
+                    proc.kill()
+                    break
+
+            if total:
+                if elapsed >= grace_secs and target_url:
+                    trigger = None
+                    if done >= err_ratio_min_reqs and errs / done >= err_ratio_trigger:
+                        trigger = f"{errs}/{done} requests errored ({errs/done*100:.0f}%)"
+                    try:
+                        cur_rate = int(state["rate"] or 0)
+                    except ValueError:
+                        cur_rate = 0
+                    if cur_rate <= stall_rate:
+                        stalled_for += interval
+                        if stalled_for >= stall_secs:
+                            trigger = trigger or f"rate stalled at {cur_rate} req/sec for {stalled_for}s"
+                    else:
+                        stalled_for = 0
+
+                    if trigger and (elapsed - last_check) >= recheck_secs:
+                        last_check = elapsed
+                        print(f"[ffuf]   ({label}) {trigger}, the 6-min "
+                              f"rate/stall check will skip this target if it "
+                              f"doesn't recover.", flush=True)
+            _time.sleep(interval)
+
+    rt = threading.Thread(target=_reader, daemon=True); rt.start()
+    pt = threading.Thread(target=_printer, daemon=True); pt.start()
+    try:
+        proc.wait()
+    except KeyboardInterrupt:
+        resources.kill_tree(proc)
+        raise
+    finally:
+        if proc.poll() is None:
+            resources.kill_tree(proc)
+        rt.join(timeout=2)
+        pt.join(timeout=2)
+    if bail["flag"]:
+        print(f"[ffuf]   ({label}) BAILED, {bail['reason']}")
+    return {"ratelimited": bail.get("ratelimited", False),
+            "reason": bail.get("reason", "")}
+
+_FEROX_RECURSE_CODES = {200, 204, 401, 403, 405, 500}
+
+def _extract_hits(raw_json: Path) -> list[str]:
+    """Pull the confirmed result URLs worth recursing into out of an ffuf JSON file."""
+    if not raw_json.exists() or raw_json.stat().st_size == 0:
+        return []
+    try:
+        data = json.loads(raw_json.read_text(errors="replace"))
+    except (ValueError, OSError):
+        return []
+    out = []
+    for r in data.get("results", []) or []:
+        u = r.get("url", "")
+        if not u:
+            continue
+        try:
+            code = int(r.get("status", 0))
+        except (TypeError, ValueError):
+            code = 0
+        if code == 0 or code in _FEROX_RECURSE_CODES:
+            out.append(u)
+    return out
