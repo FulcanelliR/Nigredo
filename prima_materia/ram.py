@@ -49,7 +49,7 @@ def _assemble_emails(outdir: Path, domain: str) -> Path:
                         emails.add(e)
             except OSError:
                 continue
-    existing.write_text("\n".join(sorted(emails)) + ("\n" if emails else ""))
+    existing.write_text("\n".join(sorted(emails)) + ("\n" if emails else ""), encoding="utf-8")
     return existing
 
 

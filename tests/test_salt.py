@@ -181,6 +181,125 @@ def test_seam_filetype_post_filter():
     assert urls == ["https://x.example/a.pdf"]
 
 
+def test_ext_from_query_hints():
+    e = fe.augur_ext
+    assert e("https://x.example/core/media/media.nl?id=1&c=2&h=ab&_xt=.pdf") == "pdf"
+    assert e("https://b.s3.amazonaws.com/k?response-content-type=application%2Fpdf&X-Amz-Signature=a") == "pdf"
+    assert e("https://b.s3.amazonaws.com/k?response-content-disposition="
+             "attachment%3B%20filename%3D%22Q4%20plan.docx%22") == "docx"
+    assert e("https://a.blob.core.windows.net/c/blob?sv=1&rsct=application%2Fmsword&sig=z") == "doc"
+    assert e("https://a.blob.core.windows.net/c/blob?rscd=attachment%3B%20filename%3Dr.xlsx") == "xlsx"
+    assert e("https://docs.google.com/spreadsheets/d/ID/export?format=xlsx") == "xlsx"
+    assert e("https://x.example/sites/s/_layouts/15/download.aspx?SourceUrl=%2Fsites%2Fs%2FDocs%2Fa.pptx") == "pptx"
+    assert e("https://x.example/documents/20142/33001/Report.pdf/"
+             "0140bccc-9d47-41ea-94a9-ca5d35b2964c") == "pdf"
+
+
+def test_ext_path_wins_and_old_behavior_kept():
+    e = fe.augur_ext
+    assert e("https://x.example/a.pdf?response-content-type=text%2Fcsv") == "pdf"
+    assert e("https://x.example/b.html") == "html"
+    assert e("https://x.example/blog/post") == ""
+    assert e("https://x.example/LinkClick.aspx?fileticket=abc") == "aspx"
+    assert e("https://x.example/export?format=pdf") == ""
+
+
+def test_handler_urls_are_candidates():
+    for u in (
+        "https://x.example/-/media/Files/Annual-Report.ashx",
+        "https://x.example/-/media/Files/Annual-Report.ashx?la=en",
+        "https://x.example/LinkClick.aspx?fileticket=abc%3d&tabid=40",
+        "https://x.example/DocumentCenter/View/37323/VolunteerApplicationPDF",
+        "https://x.example/sites/s/_layouts/15/download.aspx?UniqueId=0140bccc",
+        "https://x.example/sfc/servlet.shepherd/document/download/069xx",
+        "https://x.example/c/document_library/get_file?uuid=u&groupId=1",
+        "https://x.example/core/media/media.nl?id=1&c=2&h=ab",
+    ):
+        assert fe.augur_handler(u), u
+        assert fe.is_candidate(u), u
+    for u in ("https://x.example/blog/post", "https://x.example/b.html",
+              "https://x.example/-/media/logo.png", "https://x.example/page.aspx?id=3"):
+        assert not fe.is_candidate(u), u
+
+
+def test_new_platform_labels():
+    p = fe.augur_platform
+    assert p("https://x.example/-/media/Files/r.ashx") == "Sitecore"
+    assert p("https://x.example/LinkClick.aspx?fileticket=abc") == "DNN"
+    assert p("https://x.example/getmedia/0140bccc-9d47-41ea-94a9-ca5d35b2964c/r.pdf") == "Kentico"
+    assert p("https://x.example/c/document_library/get_file?uuid=u") == "Liferay"
+    assert p("https://x.example/content/dam/site/r.pdf") == "Adobe Experience Manager"
+    assert p("https://x.example/sites/default/files/r.pdf") == "Drupal"
+    assert p("https://x.example/DocumentCenter/View/37323/App") == "CivicPlus"
+    assert p("https://x.example/sfc/servlet.shepherd/document/download/069") == "Salesforce"
+
+
+def test_seam_filter_keeps_handler_urls():
+    from prima_materia import oracle as _orc
+    orig = _orc.divine
+    _orc.divine = lambda q, cfg, max_results=20, on_call=None: [
+        {"link": "https://x.example/a.pdf"},
+        {"link": "https://x.example/blog/post"},
+        {"link": "https://x.example/c.docx"},
+        {"link": "https://x.example/DocumentCenter/View/12/Budget"},
+        {"link": "https://x.example/sites/s/_layouts/15/download.aspx?SourceUrl=%2Fd%2Fe.docx"},
+    ]
+    try:
+        urls = fe._seam_search_urls(
+            "site:x filetype:pdf",
+            _orc.OracleConfig(tavily_key="t", order=("tavily",)))
+    finally:
+        _orc.divine = orig
+    assert urls == ["https://x.example/a.pdf",
+                    "https://x.example/DocumentCenter/View/12/Budget"]
+
+
+def test_funnelweb_harvest_keeps_handler_urls():
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "funnelweb_urls.txt").write_text(
+            "https://example.com/DocumentCenter/View/12/Budget\n"
+            "https://example.com/core/media/media.nl?id=1&c=2&h=ab&_xt=.pdf&x=1\n"
+            "https://example.com/about\n"
+            "https://evil.com/LinkClick.aspx?fileticket=q\n")
+        oos: set = set()
+        got = fe._funnelweb_file_urls(d, {"example.com"}, oos)
+        assert got == {"https://example.com/DocumentCenter/View/12/Budget",
+                       "https://example.com/core/media/media.nl?id=1&c=2&h=ab&_xt=.pdf&x=1"}
+        assert oos == {"https://evil.com/LinkClick.aspx?fileticket=q"}
+
+
+def _run_handler_fetch(url, body, ctype):
+    from pathlib import Path
+    orig_seam, orig_fetch = fe._seam_search_urls, fe.glean_fetch
+    try:
+        fe._seam_search_urls = lambda q, cfg, ledger=None: [url] if "filetype:pdf" in q else []
+        fe.glean_fetch = lambda u, timeout, max_bytes, ua, proxies=None: (body, ctype, u)
+        with tempfile.TemporaryDirectory() as d:
+            fe.transmute_files("example.com", d, api_key="", types=["pdf"],
+                               apex_domains=["example.com"], sensitive_dorks=False,
+                               use_crawler=False)
+            files = Path(d) / "salt_example.com_files"
+            saved = sorted(p.name for p in files.rglob("*") if p.is_file()) if files.exists() else []
+            return saved, (Path(d) / "salt_example.com.raw.csv").read_text(encoding="utf-8")
+    finally:
+        fe._seam_search_urls, fe.glean_fetch = orig_seam, orig_fetch
+
+
+def test_handler_url_typed_by_content_type_and_named():
+    saved, raw = _run_handler_fetch(
+        "https://example.com/DocumentCenter/View/12/Budget", b"%PDF-1.4 fake", "application/pdf")
+    assert "Budget.pdf" in saved
+    assert ",Budget.pdf,pdf,CivicPlus," in raw
+
+
+def test_handler_url_serving_html_is_not_saved():
+    saved, raw = _run_handler_fetch(
+        "https://example.com/DocumentCenter/View/12/Budget", b"<html>login</html>", "text/html")
+    assert saved == []
+    assert "served a web page" in raw
+
+
 if __name__ == "__main__":
     for _n in list(globals()):
         if _n.startswith("test_"):

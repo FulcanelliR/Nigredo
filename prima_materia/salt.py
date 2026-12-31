@@ -105,6 +105,24 @@ def augur_platform(url: str) -> str:
                 return name
     return ""
 
+
+_HANDLERS = None
+
+
+def augur_handler(url: str) -> bool:
+    """True when the URL is a known CMS file handler whose path does not carry
+    the real file extension (platforms.json "handlers"); the response headers
+    decide the type."""
+    global _HANDLERS
+    if _HANDLERS is None:
+        try:
+            data = json.loads((_HERE / "platforms.json").read_text(encoding="utf-8"))
+            _HANDLERS = list(data.get("handlers", []))
+        except Exception:  # noqa: BLE001
+            _HANDLERS = []
+    u = url or ""
+    return any(re.search(pat, u, re.IGNORECASE) for pat in _HANDLERS)
+
 FILE_EXT_RE = (r"\.(pdf|docx?|xlsx?|pptx?|csv|txt|rtf|odt|zip|bak|old|backup|swp|"
                r"tar|rar|7z|gz|tgz|env|config|conf|cfg|ini|ya?ml|json|xml|sql|db|"
                r"sqlite|mdb|accdb|log|key|pem|p12|pfx|crt|cer|asc|properties|"
@@ -116,13 +134,60 @@ def forge_filename(url: str) -> str:
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-")
     return name or "download"
 
+def _is_file_ext(ext: str) -> bool:
+    """True when ext is one of the file types FILE_EXT_RE recognizes."""
+    return bool(ext) and re.search(FILE_EXT_RE, "." + ext, re.I) is not None
+
+def _name_ext(name: str) -> str:
+    _, ext = os.path.splitext(unquote(name or "").strip().strip('"'))
+    return ext.lower().lstrip(".")
+
+def _hinted_ext(parsed, qs: dict) -> str:
+    """File type carried outside the last path segment; '' if none.
+
+    S3 response-content-* and Azure SAS rsct/rscd override the response
+    headers, Google's /export takes format=, SharePoint download.aspx takes the
+    document path in SourceUrl, and older Liferay URLs end in a UUID after the
+    file name."""
+    q = {k.lower(): v[0] for k, v in qs.items() if v}
+    for key in ("response-content-type", "rsct"):
+        mime = q.get(key, "").split(";")[0].strip().lower()
+        if mime in MIME_TO_EXT:
+            return MIME_TO_EXT[mime]
+    for key in ("response-content-disposition", "rscd"):
+        m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", q.get(key, ""), re.I)
+        if m and _is_file_ext(_name_ext(m.group(1))):
+            return _name_ext(m.group(1))
+    path = parsed.path.rstrip("/")
+    if parsed.netloc.lower().endswith("docs.google.com") and path.endswith("/export"):
+        fmt = q.get("format", "").lower().lstrip(".")
+        if _is_file_ext(fmt):
+            return fmt
+    if path.lower().endswith("/download.aspx"):
+        ext = _name_ext(urlparse(q.get("sourceurl", "")).path)
+        if _is_file_ext(ext):
+            return ext
+    m = re.search(r"/documents/\d+/\d+/([^/]+)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                  path, re.I)
+    if m and _is_file_ext(_name_ext(m.group(1))):
+        return _name_ext(m.group(1))
+    return ""
+
 def augur_ext(url: str) -> str:
     parsed = urlparse(url)
     qs = parse_qs(parsed.query)
     if "_xt" in qs:
         return qs["_xt"][0].lower().lstrip(".")
     _, ext = os.path.splitext(forge_filename(url))
-    return ext.lower().lstrip(".")
+    ext = ext.lower().lstrip(".")
+    if _is_file_ext(ext):
+        return ext
+    return _hinted_ext(parsed, qs) or ext
+
+def is_candidate(url: str) -> bool:
+    """A URL worth fetching as a document: a recognized file type, or a known
+    CMS handler whose type only the response can tell."""
+    return _is_file_ext(augur_ext(url)) or augur_handler(url)
 
 def _normalize_url(url: str) -> str:
     """Canonical form for de-dup, keeping the query."""
@@ -548,7 +613,7 @@ def _funnelweb_file_urls(outdir, allowlist: set[str], out_of_scope: set[str]) ->
             continue
         for m in re.finditer(r'https?://[^\s"\'<>)]+', text):
             u = m.group(0)
-            if not re.search(FILE_EXT_RE, u, re.I):
+            if not re.search(FILE_EXT_RE, u, re.I) and not is_candidate(u):
                 continue
             if within_allowlist(u, allowlist):
                 found.add(u)
@@ -673,7 +738,8 @@ def _seam_search_urls(query: str, provider_cfg, ledger=None,
     m = re.search(r"\bfiletype:(\w+)", query, re.I)
     if m:
         want = m.group(1).lower()
-        links = [u for u in links if augur_ext(u) == want]
+        links = [u for u in links if augur_ext(u) == want
+                 or (augur_handler(u) and not _is_file_ext(augur_ext(u)))]
     return links
 
 
@@ -774,6 +840,12 @@ def transmute_files(domain: str, outdir, api_key: str, types: list[str],
             if ext not in METADATA_EXTRACTORS and ext not in TEXT_TYPES and ct in MIME_TO_EXT:
                 ext = MIME_TO_EXT[ct]
                 row.FileType = ext
+            if (augur_handler(url) and not _is_file_ext(ext)
+                    and ct.lower() in ("text/html", "application/xhtml+xml")):
+                row.Error = "handler URL served a web page, not a document"
+                return row
+            if _is_file_ext(ext) and not _is_file_ext(_name_ext(row.FileName)):
+                row.FileName = f"{row.FileName}.{ext}"
             row.SHA256 = sha256_bytes(content)
             try:
                 if redirected:

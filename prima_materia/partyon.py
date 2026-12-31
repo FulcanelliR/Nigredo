@@ -221,7 +221,7 @@ def transmute(domain, outdir, command_log, primary_domain="",
         stdin_feed = "\n" if spray else "no\n"
         res = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                              env=env, cwd=str(outdir), input=stdin_feed, timeout=3600)
-        stdout_file.write_text((res.stdout or "") + (res.stderr or ""))
+        stdout_file.write_text((res.stdout or "") + (res.stderr or ""), encoding="utf-8")
         print(f"[\u2713] partyon raw output -> {stdout_file}")
         if ledger is not None:
             try:

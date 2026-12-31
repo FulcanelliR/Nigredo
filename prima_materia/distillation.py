@@ -102,7 +102,7 @@ def nuclei_tally(outdir: Path) -> dict[tuple[str, int], dict[str, int]]:
     jpath = outdir / "nuclei.jsonl"
     if not jpath.exists():
         return tally
-    for line in jpath.read_text().splitlines():
+    for line in jpath.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -1712,7 +1712,7 @@ def add_targets_grid_sheet(wb, outdir):
                     23: "Y" if sns_by.get((ip, port)) else "",
                     24: _nuclei_sev(ip, port)}
             for c, v in vals.items():
-                cell = ws.cell(row=r_i, column=c, value=v)
+                cell = ws.cell(row=r_i, column=c, value=_scrub(v))
                 cell.font = BODY_FONT
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
             r_i += 1

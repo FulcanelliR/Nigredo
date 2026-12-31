@@ -7,7 +7,7 @@
     "AWS CloudFront": ["\\.cloudfront\\.net"],
     "Azure Blob": ["\\.blob\\.core\\.windows\\.net", "\\.azureedge\\.net", "\\.z[0-9]+\\.web\\.core\\.windows\\.net"],
     "Google Cloud Storage": ["storage\\.googleapis\\.com", "\\.storage\\.googleapis\\.com", "storage\\.cloud\\.google\\.com"],
-    "Google Drive/Docs": ["drive\\.google\\.com/file/d/", "docs\\.google\\.com/(?:document|spreadsheets|presentation)/d/", "drive\\.usercontent\\.google\\.com"],
+    "Google Drive/Docs": ["drive\\.google\\.com/file/d/", "drive\\.google\\.com/uc\\?", "docs\\.google\\.com/(?:document|spreadsheets|presentation)/d/", "drive\\.usercontent\\.google\\.com"],
     "Cloudflare R2": ["\\.r2\\.cloudflarestorage\\.com", "\\.r2\\.dev"],
     "Fastly": ["\\.fastly\\.net", "\\.fastlylb\\.net"],
     "Akamai": ["\\.akamaihd\\.net", "\\.akamaized\\.net", "\\.akamai\\.net", "\\.edgekey\\.net", "\\.edgesuite\\.net"],
@@ -21,18 +21,35 @@
     "KeyCDN": ["\\.kxcdn\\.com"],
     "StackPath/MaxCDN": ["\\.stackpathcdn\\.com", "\\.netdna-ssl\\.com", "\\.netdna-cdn\\.com"],
     "jsDelivr": ["cdn\\.jsdelivr\\.net"],
-    "Salesforce": ["content\\.force\\.com", "/servlet/servlet\\.FileDownload", "/file-asset/", "\\.my\\.salesforce\\.com", "\\.documentforce\\.com"],
+    "Salesforce": ["content\\.force\\.com", "/servlet/servlet\\.FileDownload", "/sfc/servlet\\.shepherd/", "/file-asset/", "\\.my\\.salesforce\\.com", "\\.documentforce\\.com"],
     "Box": ["\\bbox\\.com/s/", "\\.app\\.box\\.com", "dl\\.boxcloud\\.com"],
     "Dropbox": ["\\.dropbox\\.com", "dl\\.dropboxusercontent\\.com"],
     "Thrillshare/Apptegy": ["files-backend\\.assets\\.thrillshare\\.com", "\\b5il\\.co\\b", "apptegy"],
     "Finalsite": ["finalsite\\.net", "fs\\.resource", "resources\\.finalsite\\.net"],
     "Edlio": ["edlio\\.com", "edl\\.io"],
-    "CivicPlus": ["civicplus", "civicclerk"],
+    "CivicPlus": ["civicplus", "civicclerk", "/DocumentCenter/View/\\d+"],
     "Squarespace": ["\\.squarespace\\.com", "static1\\.squarespace\\.com"],
     "Wix": ["\\.wixstatic\\.com", "\\.wixmp\\.com"],
     "WordPress/WP Engine": ["\\.wp\\.com", "\\.wpengine\\.com", "/wp-content/uploads/"],
     "HubSpot": ["\\.hubspotusercontent[0-9-]*\\.net", "\\.hs-sites\\.com", "cdn[0-9]*\\.hubspot\\.net"],
     "Imgix": ["\\.imgix\\.net"],
-    "Cloudinary": ["res\\.cloudinary\\.com"]
-  }
+    "Cloudinary": ["res\\.cloudinary\\.com"],
+    "Sitecore": ["/-/media/"],
+    "DNN": ["/LinkClick\\.aspx\\?(?:[^#]*&)?fileticket="],
+    "Kentico": ["/getmedia/[0-9a-f-]{36}/", "/getattachment/[0-9a-f-]{36}/"],
+    "Liferay": ["/c/document_library/get_file\\?", "/documents/\\d+/\\d+/[^/]+/[0-9a-f-]{36}"],
+    "Adobe Experience Manager": ["/content/dam/"],
+    "Drupal": ["/sites/default/files/"]
+  },
+  "_handlers_comment": "URL shapes of CMS file handlers whose path does not end in the real file extension. Salt keeps these as download candidates and types them from the response Content-Type. Case-insensitive regexes over the full URL. Factual, publicly-documented service URL shapes, not ownable expression; extend freely.",
+  "handlers": [
+    "/core/media/media\\.nl\\?",
+    "/-/media/[^?#]+\\.ashx(?:[?#]|$)",
+    "/LinkClick\\.aspx\\?(?:[^#]*&)?fileticket=",
+    "/DocumentCenter/View/\\d+",
+    "/_layouts/(?:15/)?download\\.aspx\\?",
+    "/sfc/servlet\\.shepherd/",
+    "/c/document_library/get_file\\?",
+    "drive\\.google\\.com/uc\\?"
+  ]
 }
