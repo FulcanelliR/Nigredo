@@ -480,6 +480,39 @@ https://github.com/FulcanelliR/RAM-ReSpray-Automation-Module- into $_RAM_DIR"
     fi
 fi
 
+# ---------------------------------------------------------- nigredo skill set
+# nigredo ships its skill set (recon runbooks + offensive technique guides) in
+# docs/skills/. These are PORTABLE: plain Markdown with YAML frontmatter, meant
+# for ANY agent harness, not Claude-only (the "Claude-Red" name is just the
+# upstream origin of the offensive guides). The tools the skills call are the
+# ones nigredo itself installs, so the set is self-contained.
+# Install them into your harness's skills directory. Default is ~/.claude/skills;
+# set NIGREDO_SKILLS_DIR to point anywhere (another harness, a shared path).
+# These are the CURATED copies: our own originals plus the Claude-Red complement
+# (MIT, see THIRD_PARTY_LICENSES), with offensive-ai-security DEFANGED (live
+# jailbreak payloads removed) and the internal handoff/harness/validate skills
+# excluded, NOT a raw upstream clone. Non-destructive: a skill already present is
+# left as-is (delete it and re-run to refresh).
+say "Skills (portable runbooks + offensive guides, for any harness):"
+_SKILLS_SRC="docs/skills"
+_SKILLS_DST="${NIGREDO_SKILLS_DIR:-$HOME/.claude/skills}"
+if [ ! -d "$_SKILLS_SRC" ]; then
+    warn "$_SKILLS_SRC not found, run ./setup.sh from the nigredo repo root to install skills"
+elif ask "install the bundled skill set into $_SKILLS_DST now (set NIGREDO_SKILLS_DIR for a different harness)?"; then
+    mkdir -p "$_SKILLS_DST"
+    _sk_inst=0; _sk_have=0
+    for _d in "$_SKILLS_SRC"/*/; do
+        [ -f "${_d}SKILL.md" ] || continue
+        _name="$(basename "$_d")"
+        if [ -e "$_SKILLS_DST/$_name" ]; then _sk_have=$((_sk_have+1)); continue; fi
+        if cp -r "$_d" "$_SKILLS_DST/$_name"; then _sk_inst=$((_sk_inst+1)); fi
+    done
+    ok "skills: $_sk_inst installed, $_sk_have already present ($_SKILLS_DST)"
+    [ "$_sk_have" -gt 0 ] && warn "existing skills left as-is; delete one in $_SKILLS_DST and re-run to refresh it"
+else
+    warn "skills skipped; later: mkdir -p $_SKILLS_DST && cp -r $_SKILLS_SRC/*/ $_SKILLS_DST/"
+fi
+
 # ----------------------------------------------- nmap raw-socket capability
 # nigredo runs as a NORMAL USER (no sudo). Raw scans (-sS, stealth -sA/-sF/-sN/
 # -sX, -sU, -O) need raw sockets, which normally means root. Instead of running
