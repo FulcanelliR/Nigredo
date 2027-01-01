@@ -20,9 +20,12 @@ idor, jwt, oauth, rce, file-upload, deserialization, graphql, request-smuggling,
 and more), binary/pwn and exploit-dev, crypto, OSINT, CI/CD and supply chain,
 and human-vector work, plus `webget`. Most of the offensive-* guides are adapted
 from Claude-Red (https://github.com/SnailSploit/claude-red) under the MIT License;
-a few (`offensive-blind-xss-exfil`, `offensive-php-mail-rce`, `offensive-ssrf`,
-`offensive-sqli`, `webget`) are original to this project. See `THIRD_PARTY_LICENSES`
-at the repo root.
+the ones original to this project (`offensive-blind-sqli-sinks`,
+`offensive-blind-xss-exfil`, `offensive-php-mail-rce`, `offensive-render-ssrf`,
+`offensive-ssrf`, `offensive-sqli`, `webget`) are grouped in `THIRD_PARTY_LICENSES`
+at the repo root, which also notes the skills we modified (`offensive-ai-security`
+is defanged of live payloads). We complement the Claude-Red set and swap in our
+own as we build them out.
 
 Design anchors these rely on:
 - The opus display labels (see `prima_materia/opus.py`): Phase 0 = Calcination

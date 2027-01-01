@@ -1,21 +1,29 @@
 Third-party licenses
 ====================
 
-Most of the offensive-* technique guides in docs/skills/ are adapted from
-Claude-Red by SnailSploit / Kai Aizen, used under the MIT License, by way of
-this project's fork (https://github.com/FulcanelliR/Claude-Red). Some carry
-local edits; offensive-fast-checking and offensive-xss in particular have light
-modifications but remain adapted from that work. The full MIT notice is
-reproduced below and covers all of the adapted material.
+The skill set in docs/skills/ mixes original work by this project with material
+adapted from Claude-Red by SnailSploit / Kai Aizen, used under the MIT License
+and taken via this project's fork (https://github.com/FulcanelliR/Claude-Red).
+The MIT notice below covers all of the adapted material.
 
-Original to this project (Full Lab), authored or substantially rewritten here,
-not derived from Claude-Red:
+Original to this project (Full Lab), authored here, not derived from Claude-Red:
+  - docs/skills/offensive-blind-sqli-sinks
   - docs/skills/offensive-blind-xss-exfil
   - docs/skills/offensive-php-mail-rce
-  - docs/skills/offensive-ssrf
+  - docs/skills/offensive-render-ssrf
   - docs/skills/offensive-sqli
+  - docs/skills/offensive-ssrf
   - docs/skills/webget
   - the nigredo-* recon skills
+
+Adapted from Claude-Red with local modifications by this project:
+  - docs/skills/offensive-ai-security  (defanged here: the live prompt-injection
+    and jailbreak specimens were removed so the file is safe for a model to
+    ingest; the attack categories are described, not reproduced)
+  - docs/skills/offensive-fast-checking, docs/skills/offensive-xss  (light edits)
+
+All other docs/skills/offensive-* guides are from Claude-Red, used unmodified or
+nearly so under the MIT License reproduced below.
 
 Upstream (original work): https://github.com/SnailSploit/claude-red
 
