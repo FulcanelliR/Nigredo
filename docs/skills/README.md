@@ -1,19 +1,28 @@
 # Nigredo skillset (for an AI harness driving a campaign/scan)
 
-Portable runbooks a harness loads to launch and report on a Nigredo engagement.
-They are written as plain structured Markdown (content), not in any one harness's
-skill-file format: wrap them with your harness's own frontmatter/loader as needed
-(your harness's own format is yours to apply). First draft off the stage
-registry (code-truth); the operational details (timings, presets, gotchas) are
-tuned against live runs.
+Skills a harness loads to run a Nigredo engagement and to work the exploitation
+side of it. Each skill is a folder, `docs/skills/<name>/`, holding a `SKILL.md`
+(YAML frontmatter plus body) and any reference files it needs. The nigredo-*
+runbooks first draft off the stage registry (code-truth); their operational
+details (timings, presets, gotchas) are tuned against live runs.
 
-Runbooks (one per task or stage; load the one that fits):
+## nigredo-* : the recon engine (load the one that fits)
 - Orchestration & output: `nigredo-run`, `nigredo-campaign`, `nigredo-report`, `nigredo-interpret`, `nigredo-remediation`.
-- Scope & cost safety: `nigredo-scope-safety`, `nigredo-keys`, `nigredo-credits`, `nigredo-pacing`.
+- Scope & cost safety: `nigredo-scope-safety`, `nigredo-keys`, `nigredo-credits`, `nigredo-pacing`, `nigredo-practice-targets`.
 - Recon & scan stages: `nigredo-subdomains`, `nigredo-dns-mail`, `nigredo-origin`,
   `nigredo-portscan`, `nigredo-web-probe`, `nigredo-content-discovery`, `nigredo-wordlist`, `nigredo-crawl`,
   `nigredo-tls-ssh`, `nigredo-nuclei`, `nigredo-cve`, `nigredo-api-surface`, `nigredo-github`,
   `nigredo-breach`, `nigredo-email-enum`, `nigredo-file-enum`, `nigredo-oracle`, `nigredo-vitriol`.
+
+## offensive-* : exploitation technique guides
+Technique references for the exploitation side: web (xss, sqli, ssti, ssrf, xxe,
+idor, jwt, oauth, rce, file-upload, deserialization, graphql, request-smuggling,
+and more), binary/pwn and exploit-dev, crypto, OSINT, CI/CD and supply chain,
+and human-vector work, plus `webget`. Most of the offensive-* guides are adapted
+from Claude-Red (https://github.com/SnailSploit/claude-red) under the MIT License;
+a few (`offensive-blind-xss-exfil`, `offensive-php-mail-rce`, `offensive-ssrf`,
+`offensive-sqli`, `webget`) are original to this project. See `THIRD_PARTY_LICENSES`
+at the repo root.
 
 Design anchors these rely on:
 - The opus display labels (see `prima_materia/opus.py`): Phase 0 = Calcination
