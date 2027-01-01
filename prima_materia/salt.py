@@ -296,7 +296,7 @@ def distill_text(content: bytes, ext: str, sample_limit: int = 2_000_000) -> str
             sample = content[:sample_limit]
             return sample.decode(_detect_encoding(sample), errors="replace")
         if ext == "pdf" and PdfReader is not None:
-            return "\n".join((pg.distill_text() or "")
+            return "\n".join((pg.extract_text() or "")
                              for pg in PdfReader(BytesIO(content)).pages[:50])
         if ext == "docx" and Document is not None:
             return "\n".join(p.text for p in Document(BytesIO(content)).paragraphs)

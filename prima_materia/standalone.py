@@ -9,6 +9,15 @@ from .canon import Config
 from .apparatus import (coagula_tool_config, run_nuclei, run_feroxbuster,
                     run_testssl, run_sns, run_sshaudit)
 from . import sonde as probe_mod
+from .limbus import ScopeGuard, ScopeViolation
+
+
+def _in_scope(guard: ScopeGuard, host: str) -> bool:
+    try:
+        guard.check(host)
+        return True
+    except ScopeViolation:
+        return False
 
 def _list_clients(results_dir: Path) -> list[str]:
     if not results_dir.exists():
@@ -39,13 +48,18 @@ def _choose_client(results_dir: Path) -> str | None:
     return None
 
 def _reprobe_web_endpoints(outdir: Path, cfg: Config,
-                           command_log: Path) -> tuple[list[str], list[str]]:
+                           command_log: Path,
+                           guard: ScopeGuard) -> tuple[list[str], list[str]]:
     """Re-probe web endpoints; return (confirmed_web_urls, confirmed_tls_endpoints)."""
     results = json.loads((outdir / "results.json").read_text())
     web_urls: list[str] = []
     tls_eps: list[str] = []
+    dropped = 0
     web_ports = {80, 443, 8000, 8008, 8080, 8443, 8888, 9443, 3000, 5000}
     for addr, info in results.items():
+        if not _in_scope(guard, addr):
+            dropped += 1
+            continue
         for svc in info.get("services", []):
             port = int(svc.get("port", 0))
             service = (svc.get("service", "") or "").lower()
@@ -64,12 +78,16 @@ def _reprobe_web_endpoints(outdir: Path, cfg: Config,
                     if probe_mod.verify_tls(addr, port,
                                             timeout=cfg.probe_connect_timeout):
                         tls_eps.append(f"{addr}:{port}")
+    if dropped:
+        print(f"[scope] skipped {dropped} host(s) in results.json now out of scope")
     return sorted(set(web_urls)), sorted(set(tls_eps))
 
-def _ssh_endpoints(outdir: Path) -> list[tuple[str, int]]:
+def _ssh_endpoints(outdir: Path, guard: ScopeGuard) -> list[tuple[str, int]]:
     results = json.loads((outdir / "results.json").read_text())
     eps = []
     for addr, info in results.items():
+        if not _in_scope(guard, addr):
+            continue
         for svc in info.get("services", []):
             if (svc.get("service", "").lower() == "ssh"
                     or int(svc.get("port", 0)) == 22):
@@ -105,8 +123,15 @@ def run_standalone_phase0_tool(tool: str, results_dir: Path,
     tc = coagula_tool_config(cfg)
     command_log = outdir / "commands.log"
 
+    try:
+        guard = ScopeGuard.from_file(cfg.scope_file)
+    except (OSError, ValueError) as e:
+        print(f"[!] refusing active run: no usable scope allowlist '{cfg.scope_file}' ({e}).")
+        print("    Active tools require a scope file. Create it (or re-run a full scan) and retry.")
+        return 1
+
     if tool == "sshaudit":
-        eps = _ssh_endpoints(outdir)
+        eps = _ssh_endpoints(outdir, guard)
         if not eps:
             print("[!] no SSH endpoints in this client's results.")
             return 1
@@ -115,7 +140,7 @@ def run_standalone_phase0_tool(tool: str, results_dir: Path,
         return 0
 
     print(f"[i] re-probing {client}'s web endpoints for confirmed URLs...")
-    web_urls, tls_eps = _reprobe_web_endpoints(outdir, cfg, command_log)
+    web_urls, tls_eps = _reprobe_web_endpoints(outdir, cfg, command_log, guard)
     print(f"[i] {len(web_urls)} live web URL(s), {len(tls_eps)} verified TLS endpoint(s)")
 
     web_file = outdir / "targets" / "web_urls.txt"

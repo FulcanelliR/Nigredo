@@ -154,7 +154,8 @@ def _serpapi(query, cfg, max_results):
         r.raise_for_status()
         data = r.json()
     except Exception as e:  # noqa: BLE001
-        print(f"[oracle] serpapi error: {e}")
+        msg = str(e).replace(cfg.serpapi_key, "***") if cfg.serpapi_key else str(e)
+        print(f"[oracle] serpapi error: {msg}")
         return False, []
     return True, [_norm(i.get("link"), i.get("title"), i.get("snippet"))
                   for i in data.get("organic_results", []) if i.get("link")]

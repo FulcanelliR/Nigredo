@@ -38,7 +38,9 @@ config.json
 # A real run writes these; keep client findings, breach data and
 # scans out of the repo entirely.
 results/
+recon_results/
 output/
+transcripts/
 DeHashed_Engagements/
 *.nessus
 spray_emails.txt

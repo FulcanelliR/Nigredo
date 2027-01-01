@@ -108,7 +108,8 @@ def submit_ondemand_scan(ips, api_key: str, outdir: Path,
             timeout=timeout,
         )
     except requests.RequestException as e:
-        _log_scan(command_log, f"submit failed (network): {e}")
+        msg = str(e).replace(api_key, "***") if api_key else str(e)
+        _log_scan(command_log, f"submit failed (network): {msg}")
         return {}
     if r.status_code == 403:
         _log_scan(command_log, "submit rejected 403 (auth/out of scan credits) "

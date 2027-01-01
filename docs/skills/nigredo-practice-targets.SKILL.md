@@ -1,3 +1,10 @@
+---
+name: nigredo-practice-targets
+description: >-
+  Sanctioned public and local targets for exercising a Nigredo stage safely without a real
+  engagement. Use when asked to try, demo, or smoke-test a stage and there is no written
+  authorization for a real host.
+---
 # Nigredo practice targets
 
 Sanctioned targets for exercising a Nigredo stage safely (demos, learning, a

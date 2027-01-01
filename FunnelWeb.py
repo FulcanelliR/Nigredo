@@ -767,7 +767,8 @@ class WebCrawler:
                 except Exception:  # noqa: BLE001
                     title = ""
                 self.login_registry.add(detect_login(content, url, title))
-            await self.rate_limiter.record_outcome(True, status=status)
+            ok = not (isinstance(status, int) and status >= 500)
+            await self.rate_limiter.record_outcome(ok, status=status)
 
             emails_found = await self.extract_emails(content)
             api_keys_found = await self.extract_api_keys(content)
@@ -815,7 +816,7 @@ class WebCrawler:
             return (emails_found, api_keys_found, valid_links)
         except Exception as e:
             await self._log_error("scrape-error", url, f"{e.__class__.__name__}: {e}")
-            await self.rate_limiter.record_outcome(True, status=None)
+            await self.rate_limiter.record_outcome(False, status=None)
             return (set(), set(), set())
 
     async def worker(self, worker_id: int, browser, queue: asyncio.Queue,
