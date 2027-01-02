@@ -1082,7 +1082,7 @@ class Pipeline:
                         existing = set(filter(None,
                             state["results"][ip]["open_ports"].split(",")))
                         before = len(existing)
-                        existing.update(ninfo["open_ports"].split(","))
+                        existing.update(filter(None, ninfo["open_ports"].split(",")))
                         if len(existing) > before:
                             merged_ports += len(existing) - before
                         state["results"][ip]["open_ports"] = ",".join(
@@ -1427,7 +1427,9 @@ class Pipeline:
                     state["results"][addr]["hostnames"] = hostnames
 
         if not self.dry_run:
-            results_path.write_text(json.dumps(state["results"], indent=2, default=str))
+            _tmp = results_path.with_name(results_path.name + ".tmp")
+            _tmp.write_text(json.dumps(state["results"], indent=2, default=str))
+            _tmp.replace(results_path)   # atomic: no truncated results.json on a kill
             print(f"[done] recon results written to {results_path}")
 
         tc = self.tool_config

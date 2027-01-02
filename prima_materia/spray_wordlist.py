@@ -33,6 +33,8 @@ def _company_token(name: str) -> str:
     if not s:
         return ""
     s = s.split("@")[-1].split("//")[-1].split("/")[0]    # email/url -> host
+    if not s:                                             # e.g. a bare "@"
+        return ""
     s = s.split(".")[0] if "." in s else s.split()[0]     # SLD or first word
     s = "".join(ch for ch in s if ch.isalnum())
     return s.capitalize()
